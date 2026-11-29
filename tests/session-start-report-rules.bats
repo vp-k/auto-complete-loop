@@ -20,6 +20,25 @@ _ctx() { printf '%s' "$output" | jq -r '.hookSpecificOutput.additionalContext'; 
   grep -q '^## 하드 규칙' "$RULES"
 }
 
+@test "report-rules: 적용 범위와 AI 말투 절을 가진다 (v4.28.0)" {
+  grep -q '^## 적용 범위' "$RULES"
+  grep -q '^## AI 말투' "$RULES"
+  grep -q '^## 고쳐 쓸 때' "$RULES"
+}
+
+@test "report-rules: 규칙 파일은 5000바이트를 넘지 않는다 (매 세션 주입 비용 상한)" {
+  size=$(wc -c < "$RULES" | tr -d ' ')
+  [ "$size" -le 5000 ]
+}
+
+@test "report-rules: 주입된 규칙에 AI 말투 절이 실린다" {
+  run bash "$HOOK"
+  [ "$status" -eq 0 ]
+  ctx=$(_ctx)
+  [[ "$ctx" == *"## AI 말투"* ]]
+  [[ "$ctx" == *"## 고쳐 쓸 때"* ]]
+}
+
 @test "report-rules: progress 없는 fresh 세션에서도 규칙이 주입된다" {
   run bash "$HOOK"
   [ "$status" -eq 0 ]

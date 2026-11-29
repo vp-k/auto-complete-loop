@@ -53,13 +53,13 @@ if [[ -f "$LEARNINGS_FILE" ]] && grep -q '^## LESSON |' "$LEARNINGS_FILE" 2>/dev
   fi
 fi
 
-# ─── 보고 작성 규칙 주입 (rules/report-writing-rules.md 단일 출처) ───
-# 사용자 CLAUDE.md는 PC마다 다르므로, 플러그인이 설치된 모든 환경에서 같은 보고 양식이
-# 적용되도록 세션 시작마다 규칙 파일 본문을 그대로 주입한다. 파일이 없으면 주입하지 않는다.
+# ─── 글쓰기 규칙 주입 (rules/report-writing-rules.md 단일 출처) ───
+# 사용자 CLAUDE.md는 PC마다 다르다. 플러그인이 설치된 모든 환경에 같은 규칙을 주려고
+# 세션 시작마다 규칙 파일 본문을 그대로 주입한다. 파일이 없으면 주입하지 않는다.
 REPORT_RULES_FILE="${PLUGIN_ROOT}/rules/report-writing-rules.md"
 REPORT_RULES_SECTION=""
 if [[ -f "$REPORT_RULES_FILE" ]]; then
-  REPORT_RULES_SECTION=$(printf '[Report Rules] 아래 보고 작성 규칙을 모든 보고·설명·커밋 메시지에 적용한다 (단일 출처: rules/report-writing-rules.md).\n\n%s' \
+  REPORT_RULES_SECTION=$(printf '[Report Rules] 아래 글쓰기 규칙을 따른다. 어디에 적용하는지는 첫 절에 있다. 단일 출처는 rules/report-writing-rules.md다.\n\n%s' \
     "$(cat "$REPORT_RULES_FILE")")
 fi
 

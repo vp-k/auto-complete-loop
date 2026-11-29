@@ -1,6 +1,6 @@
 # Auto Complete Loop
 
-**v4.27.3**
+**v4.28.0**
 
 AI coding completion framework. Built-in Ralph Loop + DoD/SPEC/TDD/Fresh Context Verification to ensure AI finishes the job — with frozen acceptance tests, fail-closed quality gates, a lesson memory loop that turns failures into next-run conditions, spec provenance contracts, an append-only decision log where every decision must carry a reason, and stuck-pattern detection (oscillation / diminishing returns).
 
@@ -341,6 +341,13 @@ in prose, numbers go in tables, no clauses chained by dashes or arrows). The `se
 injects the file verbatim on every session start — fresh, resume, clear, and compact — on any
 machine where the plugin is enabled, so the same format applies to progress reports, handoff
 summaries, and commit-message bodies without per-machine setup. Edit the rules only in that file.
+
+v4.28.0 widens the same file to all prose the plugin writes. Planning docs, README, CHANGELOG,
+commit messages, and PR bodies get the sentence rules and a new list of AI writing habits. The list
+comes from counting this plugin's own commits, CHANGELOG, and session reports against two
+references, `blader/humanizer` and `epoko77-ai/im-not-ai`. A rewrite keeps every number, name,
+command, and path, and never turns "not verified" into a claim. The adopted and rejected items are
+in `docs/benchmarks/humanizer-im-not-ai.md`. The rules are guidance only. No lint blocks a commit.
 
 ### Context-Usage Reminder + Statusline Bridge (v4.24.0)
 

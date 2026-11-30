@@ -42,46 +42,23 @@ case "$FILE_PATH" in
 esac
 
 # 디버그 코드 패턴 검색
+# 확장자 판정은 case 로 한다 (확장자마다 echo | grep 을 띄우지 않는다). 대소문자 구분은 예전 grep 과 같다.
 WARNINGS=""
-
-# JavaScript/TypeScript
-if echo "$FILE_PATH" | grep -qE '\.(js|ts|jsx|tsx)$'; then
-  FOUND=$(grep -n 'console\.\(log\|debug\|warn\|error\|info\)\|debugger' "$FILE_PATH" 2>/dev/null || true)
-  if [ -n "$FOUND" ]; then
-    WARNINGS="⚠️ 디버그 코드 발견 (${FILE_PATH}):\n${FOUND}"
-  fi
-fi
-
-# Python
-if echo "$FILE_PATH" | grep -qE '\.py$'; then
-  FOUND=$(grep -n 'print(\|breakpoint()\|pdb\.set_trace\|import pdb' "$FILE_PATH" 2>/dev/null || true)
-  if [ -n "$FOUND" ]; then
-    WARNINGS="⚠️ 디버그 코드 발견 (${FILE_PATH}):\n${FOUND}"
-  fi
-fi
-
-# Dart/Flutter
-if echo "$FILE_PATH" | grep -qE '\.dart$'; then
-  FOUND=$(grep -n 'print(\|debugPrint(\|debugger(' "$FILE_PATH" 2>/dev/null || true)
-  if [ -n "$FOUND" ]; then
-    WARNINGS="⚠️ 디버그 코드 발견 (${FILE_PATH}):\n${FOUND}"
-  fi
-fi
-
-# Go
-if echo "$FILE_PATH" | grep -qE '\.go$'; then
-  FOUND=$(grep -n 'fmt\.Print\|log\.Print' "$FILE_PATH" 2>/dev/null || true)
-  if [ -n "$FOUND" ]; then
-    WARNINGS="⚠️ 디버그 코드 발견 (${FILE_PATH}):\n${FOUND}"
-  fi
-fi
-
-# Rust
-if echo "$FILE_PATH" | grep -qE '\.rs$'; then
-  FOUND=$(grep -n 'dbg!\|println!\|eprintln!' "$FILE_PATH" 2>/dev/null || true)
-  if [ -n "$FOUND" ]; then
-    WARNINGS="⚠️ 디버그 코드 발견 (${FILE_PATH}):\n${FOUND}"
-  fi
+FOUND=""
+case "$FILE_PATH" in
+  *.js|*.ts|*.jsx|*.tsx)  # JavaScript/TypeScript
+    FOUND=$(grep -n 'console\.\(log\|debug\|warn\|error\|info\)\|debugger' "$FILE_PATH" 2>/dev/null || true) ;;
+  *.py)  # Python
+    FOUND=$(grep -n 'print(\|breakpoint()\|pdb\.set_trace\|import pdb' "$FILE_PATH" 2>/dev/null || true) ;;
+  *.dart)  # Dart/Flutter
+    FOUND=$(grep -n 'print(\|debugPrint(\|debugger(' "$FILE_PATH" 2>/dev/null || true) ;;
+  *.go)  # Go
+    FOUND=$(grep -n 'fmt\.Print\|log\.Print' "$FILE_PATH" 2>/dev/null || true) ;;
+  *.rs)  # Rust
+    FOUND=$(grep -n 'dbg!\|println!\|eprintln!' "$FILE_PATH" 2>/dev/null || true) ;;
+esac
+if [ -n "$FOUND" ]; then
+  WARNINGS="⚠️ 디버그 코드 발견 (${FILE_PATH}):\n${FOUND}"
 fi
 
 if [ -n "$WARNINGS" ]; then

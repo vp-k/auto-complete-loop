@@ -145,6 +145,10 @@ _acl_scan_seg() {
 }
 
 check_no_verify() {
+  # 사전 필터: 어휘 분석기가 git 으로 읽는 토큰은 따옴표와 백슬래시를 빼면 g,i,t 가 붙어 있다.
+  # 그 문자열에 git 이 없으면 어떤 세그먼트도 git 으로 시작하지 않는다 (bash 내장 비교, 프로세스 없음).
+  local flat=${COMMAND//[\'\"\\]/}
+  [[ $flat == *git* ]] || return 0
   local line
   local -a seg=()
   # 프로세스 치환으로 메인 셸에서 읽어야 block()의 exit 가 훅을 종료시킴
@@ -163,6 +167,8 @@ check_no_verify() {
 # ─── 검사 2: [auto] 커밋 메시지 US-ID suffix 의무화 (commit-msg-guard) ───
 
 check_commit_msg() {
+  # 사전 필터: GIT_COMMIT_RE 는 낱말 commit 으로 끝난다. 없으면 grep 없이 통과
+  [[ $COMMAND == *commit* ]] || return 0
   # git commit 커맨드가 아니면 통과
   if ! printf '%s' "$COMMAND" | grep -qE "$GIT_COMMIT_RE"; then
     return 0
@@ -218,6 +224,8 @@ _check_file_write() {
   # word-boundary: 앞뒤가 파일명 구성문자(영숫자 . _ -)가 아니어야 매칭
   target_re="(^|[^A-Za-z0-9._-])${file_core}([^A-Za-z0-9._-]|\$)"
 
+  # 규칙 1의 사전 필터: target_re 는 파일명을 그대로 담는다. 명령에 파일명 문자열이 없으면 grep 없이 통과
+  [[ $COMMAND == *"$file_lit"* ]] || return 0
   # 규칙 1: 파일명이 없으면 무조건 통과 (shared-gate.sh 게이트 호출은 영향 없음)
   if ! printf '%s' "$COMMAND" | grep -qE "$target_re"; then
     return 0
@@ -350,15 +358,27 @@ CTX_TEST_RE='(^|[[:space:]|;&(`])((npm|pnpm|yarn|bun)[[:space:]]+(run[[:space:]]
 check_context_read_observe() {
   _ctx_acl_active || return 0
 
+  # 인용 문자열 안의 러너/필터 이름(커밋 메시지 "npm test 실패 수정" 등)에 반응하지 않도록 인용부를 벗겨 판정.
+  # 따옴표가 없으면 벗길 것이 없으므로 sed 를 띄우지 않는다 (뒤의 grep 은 줄 단위라 끝 줄바꿈 차이는 무관).
+  # Windows 의 jq 는 줄 끝을 CRLF 로 쓴다. sed 는 줄 끝 CR 을 지우므로, 건너뛸 때도 같이 지워 결과를 맞춘다.
+  local cmd_bare
+  case $COMMAND in
+    *[\'\"]*) cmd_bare=$(strip_quotes "$COMMAND") ;;
+    *) cmd_bare=${COMMAND//$'\r\n'/$'\n'} ;;
+  esac
+  # 사전 필터: (a)는 cat/type/less/more, (b)는 CTX_TEST_RE 의 러너 낱말이 있어야 성립한다.
+  # 벗긴 뒤의 문자열로 거르므로 ca""t 처럼 벗겨야 붙는 낱말도 놓치지 않는다.
+  case $cmd_bare in
+    *cat*|*type*|*less*|*more*|*test*|*jest*|*mocha*|*cypress*|*bats*|*rspec*|*phpunit*) ;;
+    *) return 0 ;;
+  esac
+
   local threshold="${ACL_LARGE_READ_LINES:-300}"
   if ! [[ "$threshold" =~ ^[0-9]+$ ]] || [[ "$threshold" -lt 1 ]]; then threshold=300; fi
-  # 인용 문자열 안의 러너/필터 이름(커밋 메시지 "npm test 실패 수정" 등)에 반응하지 않도록 인용부를 벗겨 판정
-  local cmd_bare
-  cmd_bare=$(strip_quotes "$COMMAND")
   local has_filter="false"
   printf '%s' "$cmd_bare" | grep -qE "$CTX_FILTER_RE" && has_filter="true"
-  local it
-  it=$(_ctx_iteration)
+  # iteration 은 이벤트를 남길 때만 읽는다 (sed 프로세스를 관측 없는 호출에서 아낀다)
+  local it=""
 
   # (a) 긴 파일 통째 cat
   if [[ "$has_filter" == "false" ]] && printf '%s' "$cmd_bare" | grep -qE '(^|[[:space:]|;&(`])(cat|type|less|more)([[:space:]]|$)'; then
@@ -377,6 +397,7 @@ check_context_read_observe() {
         [[ "$lines" -gt "$threshold" ]] || continue
         bytes=$(wc -c < "$_tok" 2>/dev/null | tr -d ' ' || echo 0)
         [[ "$bytes" =~ ^[0-9]+$ ]] || bytes=0
+        [[ -n "$it" ]] || it=$(_ctx_iteration)
         _ctx_log_event "context.read.large" "$(jq -cn --arg tool "Bash" --arg f "$_tok" --argjson l "$lines" --argjson b "$bytes" --argjson th "$threshold" --argjson it "$it" \
           '{tool:$tool, file:$f, lines:$l, bytes:$b, offset:0, threshold:$th, iteration:$it}' 2>/dev/null || echo '{}')"
         reported="${reported}${reported:+, }$(basename "$_tok")(${lines}줄)"
@@ -394,6 +415,7 @@ check_context_read_observe() {
        && ! printf '%s' "$cmd_bare" | grep -qE '>[>|]?[[:space:]]*[^[:space:]&]'; then
       local cmd_show="$COMMAND"
       [[ ${#cmd_show} -gt 200 ]] && cmd_show="${cmd_show:0:200}…"
+      [[ -n "$it" ]] || it=$(_ctx_iteration)
       _ctx_log_event "context.run.uncapped" "$(jq -cn --arg c "$cmd_show" --argjson it "$it" '{cmd:$c, iteration:$it}' 2>/dev/null || echo '{}')"
       CONTEXT_OBS_NOTES="${CONTEXT_OBS_NOTES}[run-guard] 테스트 출력이 상한 없이 컨텍스트에 실린다. shared-gate.sh run-capped -- <명령> 으로 바꾸면 전체 로그는 파일에, 컨텍스트에는 종료코드·실패 줄·tail 만 남는다 (게이트 경유 quality-gate/acceptance-gate 는 이미 상한 있음). "
     fi

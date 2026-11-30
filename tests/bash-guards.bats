@@ -269,3 +269,52 @@ EOF')" = "PASS" ]
   [ "$(run_observe 'go test ./... 2>&1 | tee out.log')" = "PASS" ]
   teardown_ctx
 }
+
+# ─── v4.28.1 사전 필터 경계 사례 ───
+# 각 검사는 grep 을 띄우기 전에 문자열 비교로 먼저 거른다.
+# 아래는 그 필터가 건너뛰면 안 되는 입력이다. 필터를 넣기 전 원본에서도 같은 결과였다.
+
+@test "prefilter: 따옴표나 백슬래시로 쪼갠 git 도 no-verify 차단" {
+  [ "$(run_guard '"git" commit --no-verify -m x')" = "BLOCK" ]
+  [ "$(run_guard "g'i't commit -n -m x")" = "BLOCK" ]
+  [ "$(run_guard 'g\it commit -n -m x')" = "BLOCK" ]
+}
+
+@test "prefilter: [auto] 커밋에 US-ID 가 없으면 차단, 있으면 통과" {
+  [ "$(run_guard "git commit -m '[auto] add login'")" = "BLOCK" ]
+  [ "$(run_guard "git -C repo commit -m '[auto] add login'")" = "BLOCK" ]
+  [ "$(run_guard "git commit -m '[auto] add login [US-F-001]'")" = "PASS" ]
+  [ "$(run_guard "git commit -m 'add login'")" = "PASS" ]
+}
+
+@test "prefilter: 보호 파일 쓰기는 파일명을 따옴표로 감싸도 차단" {
+  [ "$(run_guard 'echo {} > ".claude-verification.json"')" = "BLOCK" ]
+  [ "$(run_guard "sed -i s/a/b/ '.claude/ralph-loop.local.md'")" = "BLOCK" ]
+  [ "$(run_guard 'cat .claude-verification.json')" = "PASS" ]
+}
+
+@test "ctx-observe prefilter: 따옴표를 벗겨야 붙는 cat/test 도 관측" {
+  setup_ctx
+  [ "$(run_observe 'ca""t big.log')" = "OBSERVE" ]
+  [ "$(run_observe "npm te''st")" = "OBSERVE" ]
+  teardown_ctx
+}
+
+@test "ctx-observe prefilter: 관측 낱말이 없는 명령은 이벤트를 남기지 않음" {
+  setup_ctx
+  [ "$(run_observe 'ls -la')" = "PASS" ]
+  [ "$(run_observe 'npm run build')" = "PASS" ]
+  [ "$(run_observe 'echo "done"')" = "PASS" ]
+  [ ! -f .claude/acl-events.jsonl ]
+  teardown_ctx
+}
+
+# Windows 의 jq 는 줄 끝을 CRLF 로 쓴다. 여러 줄 명령이면 마지막 줄을 뺀 줄 끝에 CR 이 남는다.
+# 예전에는 strip_quotes 의 sed 가 그 CR 을 지웠다. 따옴표 없는 명령은 sed 를 건너뛰므로 따로 지워야 한다.
+@test "ctx-observe prefilter: 여러 줄 명령의 파일 인자도 관측" {
+  setup_ctx
+  run_observe $'cat big.log\nnpm test' >/dev/null
+  grep -q '"event":"context.read.large"' .claude/acl-events.jsonl
+  grep -q '"event":"context.run.uncapped"' .claude/acl-events.jsonl
+  teardown_ctx
+}

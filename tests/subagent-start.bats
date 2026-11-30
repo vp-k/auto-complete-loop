@@ -82,7 +82,8 @@ _activate() {
 
 @test "subagent-start: hooks.json에 SubagentStart로 등록되고 timeout이 있다" {
   cmd=$(jq -r '.hooks.SubagentStart[0].hooks[0].command' "$PLUGIN/hooks/hooks.json")
-  [[ "$cmd" == *"run-hook.cmd"*"subagent-start.sh"* ]]
+  cmd=${cmd%$'\r'}
+  [ "$cmd" = 'bash "${CLAUDE_PLUGIN_ROOT}/hooks/subagent-start.sh"' ]
   t=$(jq -r '.hooks.SubagentStart[0].hooks[0].timeout' "$PLUGIN/hooks/hooks.json")
   [[ "$t" =~ ^[0-9]+$ ]]
   [ "$t" -le 30 ]

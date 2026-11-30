@@ -7,7 +7,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run-hook.cmd\" session-start.sh",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/session-start.sh\"",
             "description": "Ralph Loop 세션 자동 복구"
           }
         ]
@@ -18,7 +18,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run-hook.cmd\" subagent-start.sh",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/subagent-start.sh\"",
             "timeout": 10,
             "description": "서브에이전트 착수 규칙 주입 (ACL 활성 프로젝트만, stdin 미사용, 차단 없음)"
           }
@@ -31,7 +31,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run-hook.cmd\" bash-guards.sh",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/bash-guards.sh\"",
             "description": "통합 Bash 가드(단일 디스패처, 검사 7종): 1) --no-verify/commit -n 차단 2) [auto] 커밋 US-ID 검증 3) .claude-verification.json 쓰기 차단 4) ralph-loop.local.md 수정/삭제 차단 5) acceptance-unlock.json 생성/수정 차단 6) acl-decisions.jsonl 쓰기/삭제 차단 7) 긴 파일 통째 cat·상한 없는 테스트 실행 관측(비차단, context.read.large/context.run.uncapped 이벤트)"
           }
         ]
@@ -41,7 +41,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run-hook.cmd\" read-guard.sh",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/read-guard.sh\"",
             "description": "긴 파일 통째 읽기 관측(비차단): 임계(기본 300줄) 초과 파일을 limit 없이 Read 하면 context.read.large 이벤트 기록 + 대안 안내"
           }
         ]
@@ -51,12 +51,12 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run-hook.cmd\" doc-file-warning.sh",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/doc-file-warning.sh\"",
             "description": "불필요 문서 파일 생성 차단"
           },
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run-hook.cmd\" protect-files-guard.sh",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/protect-files-guard.sh\"",
             "description": "진행 상태 파일 경고 + 기획 문서/CLAUDE.md 보호 (통합 가드)"
           }
         ]
@@ -66,7 +66,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run-hook.cmd\" protect-files-guard.sh",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/protect-files-guard.sh\"",
             "description": "진행 상태 파일 경고 + 기획 문서/CLAUDE.md 보호 + 동결된 인수 테스트 보호 (통합 가드)"
           }
         ]
@@ -78,7 +78,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run-hook.cmd\" console-warn.sh",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/console-warn.sh\"",
             "description": "편집/생성 파일 디버그 코드 경고"
           }
         ]
@@ -89,7 +89,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run-hook.cmd\" pre-compact.sh",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/pre-compact.sh\"",
             "description": "컴팩션 전 컨텍스트 요약 출력 (읽기 전용)"
           }
         ]
@@ -100,7 +100,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run-hook.cmd\" task-completed-gate.sh",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/task-completed-gate.sh\"",
             "description": "Agent Teams 태스크 완료 시 finding 형식 검증"
           }
         ]
@@ -111,7 +111,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run-hook.cmd\" stop-hook.sh",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/stop-hook.sh\"",
             "description": "Ralph Loop 완료 검증 + 반복 제어"
           }
         ]

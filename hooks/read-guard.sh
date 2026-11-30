@@ -32,12 +32,9 @@ else
 fi
 [[ "$_acl_active" == "true" ]] || { cat >/dev/null 2>&1 || true; exit 0; }
 
-INPUT=$(cat 2>/dev/null || true)
-[[ -n "$INPUT" ]] || exit 0
-
 # jq 1회: file_path / limit / offset 을 세 줄로 (@tsv 는 백슬래시를 이스케이프해 Windows 경로를 깨뜨리므로 쓰지 않는다)
-PARSED=$(printf '%s' "$INPUT" \
-  | jq -r '.tool_input | [(.file_path // ""), (.limit // ""), (.offset // "")] | map(tostring) | .[]' 2>/dev/null || true)
+# jq 가 stdin 을 직접 읽는다. cat 으로 받아 printf | jq 로 넘기면 프로그램 하나와 fork 둘이 더 든다.
+PARSED=$(jq -r '.tool_input | [(.file_path // ""), (.limit // ""), (.offset // "")] | map(tostring) | .[]' 2>/dev/null || true)
 [[ -n "$PARSED" ]] || exit 0
 FILE_PATH=""; LIMIT=""; OFFSET=""
 { IFS= read -r FILE_PATH; IFS= read -r LIMIT; IFS= read -r OFFSET; } <<< "$PARSED" || true

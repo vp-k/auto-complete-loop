@@ -25,16 +25,22 @@ if ! command -v jq &>/dev/null; then
 fi
 
 # 훅 입력: stdin 우선, 비어 있으면 CLAUDE_HOOK_INPUT 폴백 (목업/테스트 호환)
-INPUT=$(cat 2>/dev/null || true)
-if [[ -z "$INPUT" ]]; then
-  INPUT="${CLAUDE_HOOK_INPUT:-}"
+# jq 가 stdin 을 직접 읽는다. cat 으로 받아 printf | jq 로 넘기면 프로그램 하나와 fork 둘이 더 든다.
+# -e 를 주면 jq 는 읽은 JSON 값이 없을 때 4 로 끝난다. 그때만 폴백하고, 그 밖의 0 아닌 값은 파싱 실패다.
+_in_rc=0
+COMMAND=$(jq -er '.tool_input.command // ""' 2>/dev/null) || _in_rc=$?
+if [[ $_in_rc -eq 4 ]]; then
+  [[ -n "${CLAUDE_HOOK_INPUT:-}" ]] || exit 0
+  _in_rc=0
+  COMMAND=$(jq -er '.tool_input.command // ""' <<<"$CLAUDE_HOOK_INPUT" 2>/dev/null) || _in_rc=$?
+  [[ $_in_rc -ne 4 ]] || exit 0
 fi
 
 # JSON 파싱 실패 시 fail-closed
-COMMAND=$(printf '%s' "$INPUT" | jq -r '.tool_input.command // ""' 2>/dev/null) || {
+if [[ $_in_rc -ne 0 ]]; then
   echo '{"decision": "block", "reason": "입력 JSON 파싱에 실패했습니다. 명령어를 검증할 수 없어 차단합니다."}'
   exit 0
-}
+fi
 
 # command가 비어 있으면 검사할 것이 없음 → 무출력 통과
 if [[ -z "$COMMAND" ]]; then

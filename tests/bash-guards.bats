@@ -318,3 +318,24 @@ EOF')" = "PASS" ]
   grep -q '"event":"context.run.uncapped"' .claude/acl-events.jsonl
   teardown_ctx
 }
+
+# ─── 입력 읽기: jq 가 stdin 을 직접 읽는다 (cat 없이) ───
+# stdin 이 비면 CLAUDE_HOOK_INPUT 을 읽는다. 깨진 JSON 은 fail-closed 로 막는다.
+
+@test "input: stdin 이 비면 CLAUDE_HOOK_INPUT 의 명령을 검사" {
+  out=$(CLAUDE_HOOK_INPUT='{"tool_input":{"command":"git commit --no-verify -m x"}}' bash "$HOOK" </dev/null 2>/dev/null)
+  printf '%s' "$out" | grep -q '"decision": "block"'
+}
+
+@test "input: stdin 이 있으면 CLAUDE_HOOK_INPUT 은 보지 않음" {
+  out=$(printf '%s' '{"tool_input":{"command":"ls"}}' \
+    | CLAUDE_HOOK_INPUT='{"tool_input":{"command":"git commit --no-verify -m x"}}' bash "$HOOK" 2>/dev/null)
+  [ -z "$out" ]
+}
+
+@test "input: 깨진 JSON 은 차단, 빈 입력은 무출력 통과" {
+  out=$(printf '%s' '{"tool_input":{"command":"ls"' | bash "$HOOK" 2>/dev/null)
+  printf '%s' "$out" | grep -q '파싱에 실패'
+  out=$(env -u CLAUDE_HOOK_INPUT bash "$HOOK" </dev/null 2>/dev/null)
+  [ -z "$out" ]
+}

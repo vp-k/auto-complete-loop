@@ -10,14 +10,8 @@
 
 set -euo pipefail
 
-# 훅 입력: stdin 우선, 비어 있으면 CLAUDE_HOOK_INPUT 폴백
-# (stdin은 게이팅 판정 전에 소비 — 파이프 writer의 EPIPE 방지)
-INPUT=$(cat 2>/dev/null || true)
-if [[ -z "$INPUT" ]]; then
-  INPUT="${CLAUDE_HOOK_INPUT:-}"
-fi
-
 # ─── 워크플로우 활성 게이팅 ───
+# 비활성이면 stdin 을 비우고 빠진다 (파이프 writer 의 EPIPE 방지).
 _ACTIVE=0
 for _pf in .claude-*progress*.json; do
   if [[ -f "$_pf" ]]; then
@@ -26,12 +20,32 @@ for _pf in .claude-*progress*.json; do
   fi
 done
 if [[ "$_ACTIVE" -ne 1 ]]; then
+  cat >/dev/null 2>&1 || true
   exit 0
 fi
-FILE_PATH=$(printf '%s' "$INPUT" | jq -r '.tool_input.file_path // ""' 2>/dev/null || echo "")
 
-# 파일명만 추출
-FILENAME=$(basename "$FILE_PATH")
+# 훅 입력: stdin 우선, 비어 있으면 CLAUDE_HOOK_INPUT 폴백
+# jq 가 stdin 을 직접 읽는다. cat 으로 받아 printf | jq 로 넘기면 프로그램 하나와 fork 둘이 더 든다.
+# -e 를 주면 jq 는 읽은 JSON 값이 없을 때 4 로 끝난다. 그때만 폴백한다. 파싱 실패는 빈 경로로 본다.
+_in_rc=0
+FILE_PATH=$(jq -er '.tool_input.file_path // ""' 2>/dev/null) || _in_rc=$?
+if [[ $_in_rc -eq 4 && -n "${CLAUDE_HOOK_INPUT:-}" ]]; then
+  _in_rc=0
+  FILE_PATH=$(jq -er '.tool_input.file_path // ""' <<<"$CLAUDE_HOOK_INPUT" 2>/dev/null) || _in_rc=$?
+fi
+[[ $_in_rc -eq 0 ]] || FILE_PATH=""
+
+# 파일명만 추출. 흔한 경로는 bash 안에서 잘라 basename 프로그램을 띄우지 않는다.
+# 판정 조건은 protect-files-guard.sh 와 같다. 그 밖의 경로와 빈 경로는 basename 에 맡긴다.
+_fp_rest=${FILE_PATH#[A-Za-z]:[\\/]}
+if [[ $_fp_rest != *:* && $FILE_PATH == *[!\\/]* ]] \
+  && [[ $FILE_PATH != *\\* || $OSTYPE == msys* || $OSTYPE == cygwin* ]]; then
+  FILENAME=${FILE_PATH//\\//}
+  while [[ $FILENAME == */ ]]; do FILENAME=${FILENAME%/}; done
+  FILENAME=${FILENAME##*/}
+else
+  FILENAME=$(basename "$FILE_PATH")
+fi
 
 # 허용된 문서 파일 (프로젝트에서 의도적으로 사용하는 것들)
 # README.md / CHANGELOG.md / RELEASE_NOTES.md 는 워크플로우 산출물이므로 허용한다:

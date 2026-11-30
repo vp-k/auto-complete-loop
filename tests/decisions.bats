@@ -201,6 +201,18 @@ WHY_OK="세션 스토어 없이 수평 확장해야 하고 만료 규약이 SPEC
   printf '%s' "$out" | grep -q 'record-decision'
 }
 
+# 파일 이름은 흔한 경로에서 basename 없이 bash 안에서 자른다. Windows 절대 경로와 끝 구분자도 같은 이름이 나와야 한다.
+@test "protect-files-guard: Windows 절대 경로와 끝 구분자도 이름으로 차단" {
+  local p out
+  for p in 'E:\proj\.claude\acl-decisions.jsonl' 'E:/proj/.claude/acl-decisions.jsonl' \
+           '.claude\acl-decisions.jsonl\' 'x/acl-decisions.jsonl/' '\\srv\share\acl-decisions.jsonl'; do
+    out=$(jq -n --arg p "$p" '{tool_input:{file_path:$p}}' | bash "$SCRIPT_DIR/../hooks/protect-files-guard.sh" 2>/dev/null || true)
+    printf '%s' "$out" | grep -q '"decision": *"block"' || { echo "not blocked: $p"; return 1; }
+  done
+  out=$(jq -n '{tool_input:{file_path:"src/app.ts"}}' | bash "$SCRIPT_DIR/../hooks/protect-files-guard.sh" 2>/dev/null || true)
+  [ -z "$out" ]
+}
+
 # ─── --list ───
 
 @test "record-decision: 스테일 락(owner 메타 30초 초과)은 회수하고 기록한다" {

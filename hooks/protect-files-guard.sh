@@ -18,10 +18,9 @@ if ! command -v jq &>/dev/null; then
   exit 0
 fi
 
-INPUT=$(cat)
-
+# jq 가 stdin 을 직접 읽는다. cat 으로 받아 echo | jq 로 넘기면 프로그램 하나와 fork 둘이 더 든다.
 # JSON 파싱 실패 시 fail-closed
-FILE_PATH=$(echo "$INPUT" | jq -r '.tool_input.file_path // .tool_input.notebook_path // ""' 2>/dev/null) || {
+FILE_PATH=$(jq -r '.tool_input.file_path // .tool_input.notebook_path // ""' 2>/dev/null) || {
   echo '{"decision": "block", "reason": "입력 JSON 파싱에 실패했습니다. 파일 보호를 검증할 수 없어 차단합니다."}'
   exit 0
 }
@@ -31,7 +30,18 @@ if [[ -z "$FILE_PATH" ]]; then
   exit 0
 fi
 
-FILENAME=$(basename "$FILE_PATH")
+# 파일 이름: 흔한 경로는 bash 안에서 잘라 basename 프로그램을 띄우지 않는다.
+# Windows 의 basename 은 \ 도 구분자로 보고, 드라이브 접두사와 이름 속 콜론을 따로 다룬다.
+# 그래서 드라이브 접두사 밖에 콜론이 있거나, 구분자만 있거나, Windows 가 아닌데 \ 가 있으면 basename 에 맡긴다.
+_fp_rest=${FILE_PATH#[A-Za-z]:[\\/]}
+if [[ $_fp_rest != *:* && $FILE_PATH == *[!\\/]* ]] \
+  && [[ $FILE_PATH != *\\* || $OSTYPE == msys* || $OSTYPE == cygwin* ]]; then
+  FILENAME=${FILE_PATH//\\//}
+  while [[ $FILENAME == */ ]]; do FILENAME=${FILENAME%/}; done
+  FILENAME=${FILENAME##*/}
+else
+  FILENAME=$(basename "$FILE_PATH")
+fi
 
 # ─── 승인 unlock 토큰 (acceptance-unlock 발급) ───
 # 토큰이 존재하면 SPEC.md / tests/acceptance/** 편집을 한시적으로 허용한다.

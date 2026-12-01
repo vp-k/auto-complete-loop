@@ -78,7 +78,7 @@ bash ${CLAUDE_PLUGIN_ROOT}/scripts/shared-gate.sh add-dod-key stakeholders_mappe
      채택한 항목은 **Step 0-0.6의 일괄 확인 대상**이므로 (항목·채택값·근거·가역성)을 그때까지 목록으로 보관한다.
    - **user-fact / blocker**(사용자만 답할 수 있음): 큐에 적재 → 큐가 비지 않으면 **한 번의 AskUserQuestion으로 batch 질의** (N번 왕복 금지).
    - 답변/확인 반영 → `--round`를 1 올려 1로 돌아가 재채점.
-4. **ESCALATED** (exit 0): max-rounds(기본 3) 도달 → 잔여 애매점을 문서에 `[NEEDS-CLARIFICATION: ...]`로 남기고 Step 0-1로 진행. (문서 완료 직전 batch-ask + `clarification-gate`/`provenance-gate`가 최종 fail-closed 차단)
+4. **ESCALATED** (exit 0): max-rounds(기본 3) 도달 → 잔여 애매점을 문서에 `[NEEDS-CLARIFICATION: ...]`로 남기고 Step 0-1로 진행. (doc-planning Step 1-6.5 batch-ask가 인수 테스트 동결 전에 묻고, `clarification-gate`/`provenance-gate`가 최종 fail-closed 차단)
 
 #### 규모별 처리 (효율 우선)
 - **Small**: 요구사항이 대개 이미 명확 → 보통 round 1에서 PASS. 억지 질문 금지.

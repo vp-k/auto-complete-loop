@@ -1,6 +1,6 @@
 # Auto Complete Loop
 
-**v4.28.2**
+**v4.29.0**
 
 AI coding completion framework. Built-in Ralph Loop + DoD/SPEC/TDD/Fresh Context Verification to ensure AI finishes the job — with frozen acceptance tests, fail-closed quality gates, a lesson memory loop that turns failures into next-run conditions, spec provenance contracts, an append-only decision log where every decision must carry a reason, and stuck-pattern detection (oscillation / diminishing returns).
 
@@ -301,8 +301,23 @@ it in full-auto and plan-docs-full — a missing key means the step was skipped 
 Since v4.21.0 `--count` is not self-reported: with `--status confirmed` the gate counts this run's
 `record-decision --scope interview` entries and rejects (exit 1, printing the measured number) when
 they disagree — writing a number without showing the table no longer passes.
-Assumptions that appear later, while writing Phase 1 docs, are folded into the existing Step 1-9
-clarification batch-ask rather than becoming a second round-trip.
+Assumptions that appear later, while writing Phase 1 docs, are folded into the clarification
+batch-ask rather than becoming a second round-trip. Since v4.29.0 that batch-ask runs at Step 1-6.5,
+before the smoke scripts and the acceptance-test freeze, so an answer that changes SPEC does not force
+the frozen tests to be rebuilt. The architecture review agent runs in the background while the user answers.
+
+### Planning Review Rules (v4.29.0)
+
+Phase 1 doc review grades findings by impact. High means a failure in normal operation that does not
+recover on its own: data loss, double application, a stuck state, an auth breach, a cost or money error,
+or a cross-doc contract mismatch. Missing detail alone is Medium. Only Critical/High trigger another round.
+A written bound that states the behavior and how it is logged is a complete spec, not a "later" deferral.
+Fixes edit only the flagged section; a whole-doc rewrite needs a recorded design decision and gets a full
+review. Delegated fixers get the findings and their sections, edit in place, and log each fix; a fixer
+whose log and diff stop changing is replaced. Re-review rounds check each prior finding, new defects from
+the fix, contract drift with other docs, and new Critical/High anywhere in the doc. Step 1-6 compares the
+columns and keys of every table that appears in more than one doc, and checks that every foreign key
+points at a primary or unique key; `doc-consistency` does not look at columns.
 
 ### Fail-Closed Hardening (v4.22.0)
 

@@ -10,6 +10,12 @@ solo 모드의 fresh-context 검토 서브에이전트도 이 파일을 판정 �
 - 모든 기능은 에러 처리, 유효성 검증, 보안 포함 완전한 형태
 - "추후 구현", "Phase 2에서" 같은 문구 -> 현재 기획에 포함 또는 Non-Goals로 확인
 
+**"나중에 추가"와 "명시한 한계"는 다르다:**
+- 동작을 비워 둔 채 "나중에 추가"라고 쓰면 Critical이다.
+- 처리하지 않는 범위를 적고, 그 경우의 동작을 정하면 완성된 기획이다. 예: "이 범위는 다루지 않는다. 감지하면 로그를 남기고 화면에 표시한다."
+- 명시한 한계는 그 범위가 아래 "피드백 우선순위"의 High 결과를 정상 운영에서 일으키지 않을 때만 쓴다. 일으킨다면 막는 메커니즘을 설계한다.
+- unsafe 도메인(아래 Provenance 절의 목록)의 한계는 모델이 정하지 않는다. `blocker`로 사용자에게 넘긴다.
+
 **백엔드 TDD 지원:**
 - 백엔드 API/서비스 기획 문서는 반드시 테스트 시나리오 포함
 - 각 엔드포인트마다: 정상/유효성실패/인증실패/권한부족/중복 테스트 케이스 명시
@@ -60,12 +66,24 @@ solo 모드의 fresh-context 검토 서브에이전트도 이 파일을 판정 �
 - 데이터 구조/스키마가 일치하는가?
 - 용어/명명 규칙이 통일되어 있는가?
 
-## 피드백 우선순위
+## 피드백 우선순위 (영향 기준)
 
-1. **Critical**: 정의 문서와 충돌, Non-Goals 침범
-2. **High**: 다른 문서와 불일치, 누락된 필수 정보
-3. **Medium**: 명확성 부족, 예시 부족
-4. **Low**: 형식, 표현 개선
+등급은 "이 문서대로 구현해 정상 운영하면 무엇이 잘못되는가"로 매긴다.
+설명이 부족하다는 것만으로는 High가 아니다. Critical/High만 재검토 라운드를 부르므로 이 기준이 라운드 수를 정한다.
+codex 검토 프롬프트(doc-planning Step 1-2의 2-A)에 같은 기준이 들어 있다. 바꿀 때는 두 곳을 함께 바꾼다.
+
+1. **Critical**: 정의 문서와 충돌, Non-Goals 침범, 동작을 정하지 않은 채 미룬 기능 (위 "MVP 수준 금지")
+2. **High**: 정상 운영에서 일어나고 스스로 회복되지 않는 다음 결과
+   - 데이터 유실이나 오염, 이중 반영
+   - 영구히 멈추는 상태, 복구 경로가 없는 실패
+   - 보안이나 인가 우회, 개인정보 노출
+   - 비용이나 호출 한도 초과, 금액 오류
+   - 문서 간 계약 불일치로 구현이 틀려지는 경우 (테이블, 키, API 필드, 이벤트 형식)
+   - 위 결과를 막는 데 필요한 정보가 빠져 구현자가 추측해야 하는 경우
+3. **Medium**: 그 밖의 누락, 모호함, 예시 부족, 테스트 시나리오 보강. 스스로 회복되고 그 한계가 문서에 적힌 경우도 Medium까지다
+4. **Low**: 표현, 명명, 로그 세부, 형식
+
+**명시한 한계는 결함이 아니다.** 위 "기획 수준 원칙"의 조건을 지킨 한계 문장은 그 자체로 지적하지 않는다.
 
 ## [NEEDS-CLARIFICATION] 태그 프로토콜
 
@@ -92,7 +110,7 @@ solo 모드의 fresh-context 검토 서브에이전트도 이 파일을 판정 �
 ### 해소 프로세스
 
 1. **작성 중**: 문서에 `[NEEDS-CLARIFICATION: ...]` 태그 삽입 후 계속 작성 (블로킹되지 않음)
-2. **문서 완료 직전**: 각 태그를 목록으로 추출 → AskUserQuestion으로 사용자 질의
+2. **smoke 스크립트와 인수 테스트를 만들기 전**: 각 태그를 목록으로 추출 → AskUserQuestion으로 한 번에 질의 (doc-planning Step 1-6.5)
 3. **사용자 답변 수신**: 해당 태그를 구체 결정으로 치환 + `docs/adr/` 하위에 결정 ADR 추가 권장
 4. **Phase 1 완료 게이트**: `shared-gate.sh clarification-gate` 통과 필수 (잔존 0건 요구)
 
@@ -140,7 +158,7 @@ bash ${CLAUDE_PLUGIN_ROOT}/scripts/shared-gate.sh clarification-gate docs/
 3. **assumption 처리**: Phase 0에서 채택한 assumption은 착수 전에 pm-planning **Step 0-0.6**이 한 번에 확인받는다
    (확인된 항목은 `user-fact`로 승격되므로 Phase 1 문서에 assumption으로 남지 않는다).
    Phase 1 문서를 쓰다가 **새로 생긴 assumption**은 그때 따로 묻지 않고 마커만 달아 두었다가,
-   Step 1-9의 clarification batch-ask에서 잔존 `[NEEDS-CLARIFICATION]` 태그와 **같은 질문에 합쳐** 확인한다.
+   Step 1-6.5의 clarification batch-ask에서 잔존 `[NEEDS-CLARIFICATION]` 태그와 **같은 질문에 합쳐** 확인한다.
    질의 왕복을 늘리지 않는 것이 개입 최소 원칙이다. 확인 후 마커를 `user-fact`로 바꾸고
    `record-decision --scope planning --source clarification`으로 결정을 남긴 뒤 **provenance-gate를 재실행**한다.
 4. **게이트**: `shared-gate.sh provenance-gate` — 마커 누락/중복/근거 없는 assumption/unsafe-assumption/blocker 잔존 시 HARD_FAIL (clarification-gate 직전에 실행)

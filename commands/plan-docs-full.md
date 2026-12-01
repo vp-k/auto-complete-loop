@@ -226,7 +226,7 @@ Read ${PHASE_1_SKILL}
 - `tests/acceptance/` — run.sh + US별 인수 테스트 (스킬 Step 1-7.5에서 생성 + `acceptance-freeze` 실행. red 상태가 정상 — TDD red→green)
 - progress의 `phases.phase_1.outputs`
 
-스킬 내 Step 1-9에서 이미 `clarification-gate`가 호출됩니다. HARD_FAIL이면 사용자 질의로 모두 해소.
+사용자 질의는 스킬 Step 1-6.5에서 인수 테스트 동결 전에 한 번에 합니다. 스킬 내 Step 1-9에서 이미 `clarification-gate`가 호출됩니다. HARD_FAIL이면 사용자 질의로 모두 해소.
 
 **Phase 1 산출 확인 직후 DoD 기록** (`spec_md_generated` · `smoke_scripts_generated`의 기록 시점은 여기 — 각 파일의 실존을 확인한 후에만 세팅):
 
@@ -267,6 +267,7 @@ bash ${CLAUDE_PLUGIN_ROOT}/scripts/shared-gate.sh doc-completeness docs/ \
 # 게이트 2: doc-consistency (WARN — 이슈 0건이어야 통과)
 bash ${CLAUDE_PLUGIN_ROOT}/scripts/shared-gate.sh doc-consistency docs/
 # WARN → 모델 용어/엔드포인트/네이밍/상호참조/수치 단위를 일치시킴
+# 컬럼과 키는 이 게이트가 보지 않는다. 스킬 Step 1-6의 "데이터 모델 교차 대조"에서 잡는다
 
 # 게이트 3: definition-conflict (SOFT_FAIL — 매치 시 모든 라인을 Claude가 판정)
 bash ${CLAUDE_PLUGIN_ROOT}/scripts/shared-gate.sh definition-conflict docs/

@@ -201,7 +201,7 @@ Read ${CLAUDE_PLUGIN_ROOT}/skills/doc-planning/SKILL.md
 - Step 1-2 자동 토론 루프 전체 (검토자 분기 2-A/2-B, 토론 프로세스, 토론 규칙, 라운드 상한, 템플릿 lazy-load 규칙, `doc-planning-common.md`의 기획 수준 원칙·문서 품질 체크리스트·검토 기준·피드백 우선순위)
 - Step 1-4 복구 시 토론 재개
 
-수행하지 않는 부분: Step 1-0의 표준 문서 3종·DESIGN.md 복사(`projectScope`/`projectSize`가 이 progress 파일에 없다), Step 1-1(문서 등록은 2단계가 담당), Step 1-3(아래 "Iteration 단위"가 대체), Step 1-5~1-10(Phase 1 게이트·아키텍처 리뷰·검증 스크립트·인수 테스트 동결·test-strategist). 이 명령의 완료 게이트는 "3단계 종료 후" 4종뿐이다 — SPEC.md를 다룰 때 provenance 마커는 스킬 규칙대로 기록하되, `provenance-gate`는 이 명령에 없고 `/plan-docs-full`이 검증한다.
+수행하지 않는 부분: Step 1-0의 표준 문서 3종·DESIGN.md 복사(`projectScope`/`projectSize`가 이 progress 파일에 없다), Step 1-1(문서 등록은 2단계가 담당), Step 1-3(아래 "Iteration 단위"가 대체), Step 1-5~1-10(Phase 1 게이트·아키텍처 리뷰·검증 스크립트·인수 테스트 동결·test-strategist). 예외로 Step 1-6 직접 검증의 "데이터 모델 교차 대조" 하나는 아래 완료 게이트 1번에서 수행한다. 이 명령의 완료 게이트는 "3단계 종료 후" 4종뿐이다 — SPEC.md를 다룰 때 provenance 마커는 스킬 규칙대로 기록하되, `provenance-gate`는 이 명령에 없고 `/plan-docs-full`이 검증한다.
 
 정의 문서($1)를 읽고 프로젝트의 핵심 원칙·경계·책임을 파악한다. 이 문서가 "헌법"으로서 모든 하위 문서의 기준임을 인지하고, 이어서 스킬 Step 1-0의 "overview.md 구조 검증"을 적용한다 (기존 프로젝트가 PM Planning 없이 직접 이 명령을 실행해도 호환되도록 자동 보완만 한다).
 
@@ -242,6 +242,8 @@ jq --arg def "$1" --arg readme "$2" \
 
 - 토론 프로세스 8단계 (문서 시작 → 검토 요청 → 비판적 분석/반론 → 수렴 판단 → 체크리스트 → 확정(+ 새 아키텍처 결정은 `docs/adr/`) → 완료 처리 + `/compact` → 다음 문서)
 - 수렴 기준: 신규 Critical/High 0건 라운드에서 합의, 최소 라운드 없음, Medium/Low 반영은 재검토 대상이 아님
+- 등급은 영향 기준으로 매긴다. High는 정상 운영에서 스스로 회복되지 않는 결과만이다 (`doc-planning-common.md` "피드백 우선순위")
+- 수정은 지적된 절만 고치고 처분 목록을 남긴다. 수정을 서브에이전트에 맡길 때의 규칙과 재검토 요청 형식도 스킬 Step 1-2의 3, 4를 따른다
 - 검토자 제외 규칙(동일 피드백 3회 / 근거 없는 approve 3회), 라운드 상한(codex/dual 5, solo 3)과 상한 도달 후 Critical 잔존 시 AskUserQuestion
 - 표준 템플릿 문서 1라운드 상한 — 단, 이 명령은 템플릿 복사를 하지 않으므로 파일명이 아니라 **내용이 실제 템플릿 사본(placeholder 잔존)일 때만** 적용한다. 사용자가 직접 쓴 `docs/error-policy.md`·`docs/DESIGN.md` 등은 일반 문서로 토론한다
 - 문서 품질 체크리스트·검토 기준·피드백 우선순위: `templates/doc-planning-common.md` (Step 1-2 진입 시 1회 Read, 미충족 항목이 있으면 합의 불가)
@@ -267,6 +269,7 @@ jq --arg def "$1" --arg readme "$2" \
 # 1. 문서 일관성 검사 (이슈 0건이어야 통과)
 bash ${CLAUDE_PLUGIN_ROOT}/scripts/shared-gate.sh doc-consistency docs/
 # 발견된 구조적 불일치(모델 용어, API 엔드포인트, 네이밍 혼용, 상호참조 깨짐 등)를 Claude가 수정
+# 이 게이트는 컬럼과 키를 비교하지 않는다. 스킬 Step 1-6의 "데이터 모델 교차 대조"를 Claude가 직접 수행한다
 
 # 2. 스펙 완전성 (PASS 시 dod user_story/data_model/api_contract/error_scenarios 자동 기록)
 bash ${CLAUDE_PLUGIN_ROOT}/scripts/shared-gate.sh spec-completeness \

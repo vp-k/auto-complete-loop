@@ -6,7 +6,7 @@ No Ralph/progress/promise code — managed by the orchestrator.
 > `{PROGRESS_FILE}`은 오케스트레이터(full-auto.md / plan-docs-full.md의 "파라미터" 표)가 정한 값으로 치환한다
 > (예: full-auto codex/solo: `.claude-full-auto-progress.json`, teams: `.claude-full-auto-teams-progress.json`,
 > plan-docs-full: `.claude-plan-docs-full-progress.json`,
-> `/plan-docs-auto`: `.claude-plan-progress.json` — 이 명령은 Step 1-0의 overview 검증 소절·Step 1-2·Step 1-4만 수행한다, 치환 규칙은 `commands/plan-docs-auto.md` 1단계).
+> `/plan-docs-auto`: `.claude-plan-progress.json` — 이 명령은 Step 1-0의 overview 검증 소절·Step 1-2·Step 1-4와 Step 1-6의 데이터 모델 교차 대조만 수행한다, 치환 규칙은 `commands/plan-docs-auto.md` 1단계).
 >
 > `{REVIEW_MODE}`도 같은 "파라미터" 표에서 치환한다 (`codex` | `solo` | `teams` | `dual`; `/plan-docs-auto`는 `--mode` 값).
 > **이 스킬은 모든 모드의 단일 소스다** — 모드별 분기는 아래 두 곳(Step 1-2 토론 루프, Step 1-6 아키텍처 리뷰)뿐이고,
@@ -104,9 +104,19 @@ progress 파일의 `phases.phase_1.documents`에 문서 목록 등록:
    - 검토할 문서: [문서 경로] — 직접 읽고 정의 문서 기준으로 검토하세요
 
    ## 요청
-   피드백을 Critical/High/Medium/Low 우선순위로 분류해서 제공해주세요.
+   피드백을 아래 영향 기준으로 Critical/High/Medium/Low로 분류해서 제공해주세요.
+   등급은 이 문서대로 구현해 정상 운영하면 무엇이 잘못되는가로 매깁니다.
+   - Critical: 정의 문서와 충돌, Non-Goals 침범, 동작을 정하지 않은 채 미룬 기능 (추후 구현, 나중에 추가)
+   - High: 정상 운영에서 일어나고 스스로 회복되지 않는 결과만. 데이터 유실이나 오염,
+     이중 반영, 영구히 멈추는 상태, 보안이나 인가 우회, 개인정보 노출, 비용이나 금액 오류,
+     문서 간 계약 불일치로 구현이 틀려지는 경우, 이를 막는 정보가 빠져 구현자가 추측해야 하는 경우
+   - Medium: 그 밖의 누락, 모호함, 예시 부족, 테스트 시나리오 보강.
+     스스로 회복되고 그 한계가 문서에 적힌 경우도 Medium까지
+   - Low: 표현, 명명, 로그 세부, 형식
+   처리하지 않는 범위와 그때의 동작을 적은 한계 문장은 그 자체로 결함이 아닙니다.
    지적할 것이 없으면 그 판정의 근거(무엇을 확인했는지)를 항목별로 적어주세요.
    근거 없는 approve와 "전반적으로 좋다" 류의 총평은 반환하지 마세요.
+   마지막 줄에 COUNTS critical=N high=N medium=N low=N 형식으로 개수를 적어주세요.
 
    ## E2E 시나리오 관점
    SPEC.md 작성 시 핵심 E2E 시나리오 3-5개를 도출하세요.
@@ -117,13 +127,14 @@ progress 파일의 `phases.phase_1.documents`에 문서 목록 등록:
    ```
 
    `dual`은 위 호출을 **서로의 결과를 참조하지 않는 2회 독립 호출**로 수행하고, 두 결과를 합쳐 3에서 분석한다.
+   위 영향 기준은 `templates/doc-planning-common.md`의 "피드백 우선순위"와 같은 내용이다. 바꿀 때는 두 곳을 함께 바꾼다.
 
    ##### 2-B. `{REVIEW_MODE}` = `solo` — fresh-context 검토 서브에이전트 호출
 
    외부 AI 없이도 **독립성**을 확보하기 위해, 같은 컨텍스트에서 역할을 바꾸는 대신 **Agent 툴로 새 컨텍스트의 검토 서브에이전트**를 호출한다. 검토자는 문서를 쓴 대화를 보지 못하므로, 작성 의도가 아니라 문서에 실제로 쓰인 것만으로 판정한다.
 
    - Agent 툴 `subagent_type`: `general-purpose` (또는 `Explore`), `description`: "기획 문서 검토"
-   - 프롬프트에는 **파일 경로만** 넘기고 작성 과정·의도·이전 라운드의 변론을 넣지 않는다 (재검토 라운드에서는 "이전 라운드에서 지적된 항목" 목록만 사실로 첨부)
+   - 프롬프트에는 **파일 경로만** 넘기고 작성 과정·의도·이전 라운드의 변론을 넣지 않는다 (재검토 라운드에서는 4의 "재검토 요청 형식" 항목만 사실로 첨부)
    - 프롬프트 본문:
 
    ```
@@ -151,8 +162,10 @@ progress 파일의 `phases.phase_1.documents`에 문서 목록 등록:
    ## 출력 형식 (이것만 반환)
    각 finding을 한 줄씩:
    [CRITICAL|HIGH|MEDIUM|LOW] <파일>:<섹션> — <문제> / 근거: <문서에서 인용> / 제안: <구체적 수정>
+   등급은 doc-planning-common.md "피드백 우선순위"의 영향 기준으로만 매긴다.
    지적할 것이 없으면 그 판정의 근거(무엇을 확인했는지)를 항목별로 적는다.
    근거 없는 approve와 "전반적으로 좋다" 류의 총평은 반환하지 마라.
+   마지막 줄: COUNTS critical=N high=N medium=N low=N
    ```
 
    **폴백 (Agent 툴 사용 불가 시에만)**: 같은 컨텍스트에서 위 "검토 기준 / 판정 관점 / 출력 형식"을 그대로 적용해 검토 finding을 먼저 목록으로 작성한 뒤, 그 목록만 근거로 문서를 수정한다. 자기 확인 편향을 의식적으로 경계하고, "수정 불필요" 선언 시 반드시 확인한 항목과 근거를 명시한다 (단순 approve 금지). 폴백을 사용한 경우 progress의 해당 문서 항목에 `"reviewFallback": "self-review"`를 기록한다.
@@ -161,12 +174,41 @@ progress 파일의 `phases.phase_1.documents`에 문서 목록 등록:
    - 각 피드백의 타당성 검토
    - 수용할 피드백과 반론할 피드백 구분
    - 반론 시 근거와 대안 제시
-   - 수용한 피드백으로 문서 수정
+   - 처분 목록을 남긴다. 지적마다 수용, 한계로 처리, 반론 중 하나와 한 줄 근거를 적는다. 이 목록이 재검토 요청의 입력이다
+   - 처분 목록은 프로젝트 루트의 리뷰 기록 파일 `.claude-doc-review-<문서명>.md`에 라운드별 절로 쌓는다. `<문서명>`은 확장자를 뺀 파일 이름이다
+   - 이 파일과 아래 진행 로그를 `.claude/` 폴더에 두지 않는다. Claude Code가 그 폴더를 보호 경로로 다뤄 쓸 때마다 확인을 묻는다
+   - 같은 파일 끝의 "이미 내린 결정" 절에 다시 열지 않을 결정을 한 줄씩 더한다. 라운드와 압축을 넘어 이 파일이 기준이다
+   - 수용한 피드백으로 문서 수정 (아래 수정 범위 규칙)
+
+   **수정 범위 규칙** — 수정이 만든 결함이 다음 라운드 지적의 대부분이 되지 않게 한다:
+   - 지적된 절만 고친다. 문서 전체를 다시 쓰지 않는다.
+   - 전체 재작성은 설계를 바꾸기로 결정했을 때만 한다. 그 결정은 아래 "새 아키텍처 결정" 규칙대로 ADR과 결정 로그에 남긴다.
+   - 재작성 직후 라운드는 재검토 요청 형식이 아니라 2-A 또는 2-B의 전체 검토로 돌린다.
+   - 새 메커니즘(테이블, 상태, 프로토콜, 작업)은 High 결과를 막을 때만 더한다.
+   - 그 밖의 지적은 한계 문장으로 처리할 수 있다. 한계 문장에는 그 경우의 동작과 감지, 기록 방법을 적는다.
+   - 한계의 조건은 doc-planning-common.md "기획 수준 원칙"을 따른다. 동작을 비운 "나중에 추가"는 여전히 Critical이다.
+
+   **수정을 서브에이전트에 맡길 때** (teams 모드의 작성자 포함):
+   - 위 수정 범위 규칙을 프롬프트에 그대로 넣는다.
+   - 넘기는 것은 지적 목록, 처분 목록, 지적이 가리키는 절 위치뿐이다. 토론 전체를 넘기지 않는다.
+   - 기존 파일을 Edit로 고친다. 셸 리다이렉트(`cat >` 등)로 문서를 통째로 새로 쓰지 않는다.
+   - 지적 하나를 고칠 때마다 진행 로그 `.claude-doc-fix-<문서명>.log`에 한 줄을 남긴다.
+   - 한 번에 맡기는 지적은 적게 나눈다.
+   - 진행 로그와 문서 diff가 직전 확인 때와 같으면 그 에이전트를 멈춘다. 남은 지적과 진행 로그만 넘겨 새 에이전트로 잇는다.
 
 4. **수렴 판단 (라운드마다)** — 재검토 라운드는 기본 동작이 아니다:
    - 이번 라운드 피드백에 **신규 Critical/High가 0건**이면 → 수용한 Medium/Low만 반영하고 **합의 성립** (재검토 라운드 없이 5로 진행 — Medium/Low 반영은 재검토 대상이 아니다)
-   - 신규 Critical/High가 있으면 → 수정 반영 후 같은 검토자(2-A 또는 2-B)에게 재검토 요청 → 2로 복귀. codex 모드는 이전 토론 요약을 포함하고, solo 모드는 fresh-context 유지를 위해 "이전 라운드에서 지적된 항목" 목록만 첨부한다
+   - 신규 Critical/High가 있으면 → 수정 반영 후 같은 검토자(2-A 또는 2-B)에게 아래 형식으로 재검토 요청 → 2로 복귀
    - 각 라운드 완료 시 progress의 `round` 값 업데이트
+
+   **재검토 요청 형식** (codex, solo 공통). 검토자는 문서 전체를 읽는다. diff만 보게 줄이지 않는다:
+   1. 직전 라운드 지적 점검표. 지적마다 한 줄로 반영됨, 잘못 반영됨, 누락 중 하나를 적는다. 한계로 처리한 지적은 그 한계 문장이 문서에 있으면 반영됨이다
+   2. 이번 수정이 새로 만든 결함
+   3. 직전 라운드 뒤에 바뀐 다른 문서와 이 문서의 계약 불일치 (테이블, 키, API 필드, 이벤트 형식)
+   4. 문서 전체에서 새로 보이는 Critical/High. Medium/Low는 이번에 고친 절에서만 적는다
+   5. 리뷰 기록 파일의 "이미 내린 결정" 목록. 다시 열지 않는다. 그 결정이 High 결과를 일으킨다는 새 근거가 있을 때만 새 결함으로 적는다
+   6. 2-A의 영향 기준과 마지막 줄 `COUNTS critical=N high=N medium=N low=N`
+   - codex 모드는 처분 목록의 반론 근거까지 넣는다. solo 모드는 fresh-context를 지키려고 반론 근거를 넣지 않는다
 
 5. **문서 품질 체크리스트 확인** (완료 처리 전 필수)
 
@@ -263,7 +305,9 @@ unsafe 도메인(자격증명/결제/프로덕션 배포/파괴적 데이터 작
 복구로 `in_progress` 문서부터 재시작:
 1. 해당 문서 다시 읽기
 2. 정의 문서 핵심 원칙 다시 로드
-3. `round` 값이 있으면 해당 라운드부터, 없으면 처음부터 토론 시작
+3. 리뷰 기록 파일 `.claude-doc-review-<문서명>.md`가 있으면 읽는다. 마지막 라운드의 처분 목록과 "이미 내린 결정"을 이어 쓴다
+4. 수정 진행 로그 `.claude-doc-fix-<문서명>.log`가 있으면 읽는다. 이미 고친 지적은 다시 맡기지 않는다
+5. `round` 값이 있으면 해당 라운드부터, 없으면 처음부터 토론 시작
 
 ### Step 1-5: 문서 일관성 검사
 
@@ -286,6 +330,7 @@ jq '.phases.phase_1.outputs.roundtableArchReview = {"verdict": "SKIPPED_SMALL", 
 > `{REVIEW_MODE}=solo`에서는 위 jq의 키를 `architectReview`로 바꿔 기록한다 (아래 6-B가 쓰는 키와 일치시키기 위함).
 
 Medium/Large인 경우 `{REVIEW_MODE}`에 따라 6-A 또는 6-B 중 하나를 수행합니다.
+리뷰 에이전트는 백그라운드로 띄운다. 결과를 기다리지 않고 아래 직접 검증과 Step 1-6.5 질의로 넘어간다. 결과는 질의 답을 반영한 뒤 처리한다.
 
 #### 6-A. `{REVIEW_MODE}` = `codex` | `dual` | `teams` — Roundtable Agent
 
@@ -339,7 +384,32 @@ jq '.phases.phase_1.outputs.architectReview = {
 
 - **API 엔드포인트**: SPEC.md에 각 엔드포인트의 Request/Response 상세가 기술되어 있는지 확인 (단순 목록이 아닌 필드/타입/예시 수준)
 - **User Story ID**: 모든 User Story에 `US-F-*` (프론트엔드) 또는 `US-B-*` (백엔드) 형식의 ID가 부여되었는지 확인
+- **데이터 모델 교차 대조**: 둘 이상의 문서나 절에 나오는 테이블마다 정의를 나란히 놓고 비교한다.
+  - 컬럼 이름과 개수, 타입, NULL 허용, 기본 키, UNIQUE, 인덱스가 모두 같은지 본다.
+  - 외래 키마다 참조 대상 컬럼이 그 테이블의 기본 키나 UNIQUE인지 확인한다.
+  - `doc-consistency` 게이트는 모델 이름이 여러 문서에 나오는지만 본다. 컬럼과 키는 이 대조로만 잡힌다.
+  - 다르면 한쪽을 기준으로 맞추고, 기준을 고른 근거를 고친 문서의 리뷰 기록 파일에 남긴다.
 - **상세 부족 시 경고**: 검증 실패 항목은 경고를 출력하고, Claude가 1회 자동 보완 시도
+
+### Step 1-6.5: 사용자 질의 일괄 처리 (smoke 스크립트와 인수 테스트 전)
+
+SPEC을 바꿀 수 있는 답은 smoke 스크립트와 인수 테스트를 만들기 전에 받는다.
+Step 1-7.5 동결은 인수 테스트와 SPEC의 해시를 저장한다. 동결 뒤에 답이 SPEC을 바꾸면 테스트를 다시 만들고 재동결해야 한다.
+
+1. 질문 목록을 모은다.
+   - 문서에 남은 `[NEEDS-CLARIFICATION: ...]` 태그
+   - `blocker` 마커. 각각 태그로 바꿔 함께 묻는다
+   - Phase 1 문서를 쓰면서 새로 단 `assumption` 마커. Step 0-0.6에서 이미 확인한 것은 뺀다
+2. 목록이 비었으면 3~5번을 건너뛴다.
+3. 묻기 전에 답과 무관한 작업을 먼저 띄운다. Medium/Large는 Step 1-6의 아키텍처 리뷰 에이전트가 이미 백그라운드에서 돌고 있어야 한다.
+4. 아래 Step 1-9 "batch-ask 통합" 형식으로 **한 번의 AskUserQuestion**에 모두 묻는다.
+5. 답을 Step 1-9 "답변 반영" 절차대로 반영하고 결정을 기록한다. 이어서 `provenance-gate`를 돌린다.
+6. 아키텍처 리뷰가 끝나기를 기다려 Step 1-6 절차대로 처리한다. Small은 리뷰를 건너뛰므로 기다릴 것이 없다. 리뷰는 답을 반영하기 전 문서를 봤다. 답이 바꾼 절과 겹치는 지적은 바뀐 문서로 다시 확인한다.
+7. 6번에서 새로 사용자 결정이 필요해지면 Step 1-7 전에 한 번 더 묻는다.
+   - 대상은 리뷰의 Unresolved Conflicts, SPEC을 바꾸는 결정, 새로 생긴 태그와 assumption이다.
+   - 모두 한 번의 AskUserQuestion으로 묻고 5번처럼 반영한다. Step 1-9로 미루지 않는다.
+
+smoke 스크립트, 인수 테스트, Test Plan은 답에 따라 바뀌므로 이 단계가 끝난 뒤에 만든다.
 
 ### Step 1-7: 검증 스크립트 생성 (Phase 1 산출물)
 
@@ -486,7 +556,7 @@ bash ${CLAUDE_PLUGIN_ROOT}/scripts/shared-gate.sh provenance-gate --progress-fil
 - PASS → clarification-gate로 진행
 - HARD_FAIL(마커 누락/근거 없는 assumption/unsafe-assumption) → 해당 섹션의 마커를 보완
 - HARD_FAIL(blocker 잔존) → 각 blocker를 `[NEEDS-CLARIFICATION: <질문>]`으로 전환 —
-  아래 clarification-gate의 batch-ask에서 함께 해소된 뒤 `user-fact`로 교체하고 재실행
+  batch-ask에서 함께 해소된 뒤 `user-fact`로 교체하고 재실행. 정상 흐름이면 Step 1-6.5에서 이미 해소되어 있다
 
 #### [NEEDS-CLARIFICATION] 태그 잔존 게이트 (HARD_FAIL)
 
@@ -497,7 +567,11 @@ bash ${CLAUDE_PLUGIN_ROOT}/scripts/shared-gate.sh clarification-gate docs/
 - PASS → Phase 2 전이 가능
 - HARD_FAIL → 잔존 태그를 사용자에게 AskUserQuestion으로 질의하여 모두 해소. 해소 전 Phase 2 진입 금지.
 
-**batch-ask 통합 (필수)**: 이 시점의 질의는 **한 번의 AskUserQuestion**으로 다음 두 종류를 함께 묻는다.
+질의는 Step 1-6.5에서 이미 했다. 여기서는 검증만 하는 것이 정상이다.
+Step 1-6.5 뒤에 새로 생긴 태그나 assumption이 있을 때만 아래 형식으로 묻는다.
+그 답이 SPEC을 바꾸면 Step 1-7과 1-7.5를 다시 하고 재동결한다.
+
+**batch-ask 통합 (필수)**: 질의는 Step 1-6.5든 여기든 **한 번의 AskUserQuestion**으로 다음 두 종류를 함께 묻는다.
 질문을 두 번 나누면 사용자 왕복이 두 배가 되고, 답이 서로를 바꿀 수 있는 항목이 따로 결정된다.
 
 1. 잔존 `[NEEDS-CLARIFICATION: ...]` 태그 (기존)

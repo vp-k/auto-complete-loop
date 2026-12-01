@@ -195,10 +195,7 @@ LIVE-CRITICAL 및 LIVE-HIGH finding을 자동 수정합니다.
 1. Finding 목록에서 CRITICAL/HIGH만 필터링
 2. 각 finding에 대해:
    a. 원인 추정과 에러 로그를 기반으로 해당 파일 코드 수정 (Edit 도구)
-   b. 품질 게이트 재실행 (파일 상단 치환 주석 참조):
-      ```bash
-      bash ${CLAUDE_PLUGIN_ROOT}/scripts/shared-gate.sh quality-gate --progress-file {PROGRESS_FILE}
-      ```
+   b. 고친 코드와 관련된 테스트 파일만 돌린다. 전체 품질 게이트는 3번에서 한 번 돌린다 (shared-rules.md "테스트 범위")
    c. 앱 재기동 → 해당 user flow 재테스트 (Step 2~3의 해당 시나리오만)
    d. 통과 시 finding status = "fixed"
    e. 실패 시 최대 3회 재시도 → 3회 후에도 실패 시 handoff에 기록하고 다음 finding으로 진행 (포기 금지)

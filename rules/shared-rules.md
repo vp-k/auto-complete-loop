@@ -23,6 +23,23 @@ DoD의 단일 출처는 **progress 파일의 `dod` 체크리스트**입니다 (`
 - 모든 조건 충족 시에만 <promise> 태그를 출력
 - Ralph Loop 파일 생성: `bash ${CLAUDE_PLUGIN_ROOT}/scripts/shared-gate.sh init-ralph <promise> <progress_file> [max_iter]`
 
+## 테스트 범위 (반복 중에는 바꾼 부분만)
+
+고치는 동안에는 바꾼 부분의 테스트만 돌린다. 전체 테스트는 단위를 닫을 때 한 번 돌린다.
+반복마다 전체 스위트를 돌리면 같은 결과를 기다리는 데 시간 대부분을 쓴다.
+
+| 시점 | 돌리는 것 |
+|---|---|
+| TDD의 Red, Green | 새로 쓴 테스트 파일 하나 |
+| 실패를 고치는 동안 | 실패한 테스트 파일만. 빌드, 타입, 린트 실패면 그 명령 하나만 |
+| 커밋 전, 리뷰 라운드 수정 뒤 | `quality-gate` 한 번. 빌드, 타입, 린트, 전체 테스트를 본다 |
+| Self-check, Phase 4 검증 | 전체 빌드와 테스트 |
+
+- 파일 하나도 `bash ${CLAUDE_PLUGIN_ROOT}/scripts/shared-gate.sh run-capped --name <이름> -- <명령>`으로 돌린다. 로그는 파일에 남는다.
+- 파일 하나만 돌리는 명령의 예: `npx vitest run <파일>`, `npx jest <파일>`, `pytest <파일>`, `go test ./<패키지> -run <이름>`, `flutter test <파일>`.
+- `quality-gate`가 실패하면 실패한 파일만 다시 돌려 고친다. 모두 통과하면 `quality-gate`를 한 번 더 돌린다.
+- 원격 DB나 외부 서비스를 쓰는 통합 테스트도 같다. 바꾼 부분의 통합 테스트만 돌린다.
+
 ## Self-check (완료 선언 전 필수)
 1. 원래 요구사항 다시 읽기
 2. 구현이 요구사항을 충족하는지 항목별 대조

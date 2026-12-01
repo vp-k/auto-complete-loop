@@ -541,8 +541,8 @@ bash ${CLAUDE_PLUGIN_ROOT}/scripts/shared-gate.sh e2e-gate
 실패한 테스트가 있으면:
 1. 에러 분석 + 수정
 2. `record-error` 활용 (3회 반복 시 codex 요청)
-3. 재실행
-4. 모든 테스트 통과까지 반복
+3. 실패한 테스트 파일만 다시 돌린다. 예: `npx playwright test <파일>`
+4. 그 파일이 모두 통과하면 `e2e-gate`를 한 번 더 돌린다. 새 실패가 나오면 1로 돌아간다
 
 ### Step 4-3: 기존 코드 영향 확인
 

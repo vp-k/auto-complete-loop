@@ -43,6 +43,11 @@ else
   FILENAME=$(basename "$FILE_PATH")
 fi
 
+# 이름과 경로는 대소문자를 가리지 않고 비교한다 ([[ == ]], [[ =~ ]], case 모두).
+# Windows 와 macOS 의 기본 파일 시스템은 SPEC.md 와 spec.md, tests/acceptance 와 Tests/Acceptance 를 같은 파일로 연다.
+# 대소문자만 바꿔 보호를 피하지 못하게 한다. 대소문자를 가리는 Linux 에서는 다른 파일도 막을 수 있지만, 막는 쪽으로 틀린다.
+shopt -s nocasematch
+
 # ─── 승인 unlock 토큰 (acceptance-unlock 발급) ───
 # 토큰이 존재하면 SPEC.md / tests/acceptance/** 편집을 한시적으로 허용한다.
 # 배경: 이 가드가 동결 후 SPEC/인수 테스트를 영구 차단하는 동안, 스킬이 정한 정상 해결

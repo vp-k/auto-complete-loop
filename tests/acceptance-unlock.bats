@@ -108,6 +108,22 @@ guard() {
   [ "$(guard 'CLAUDE.md')" = "BLOCK" ]
 }
 
+# 대소문자를 가리지 않는 파일 시스템에서는 spec.md 와 SPEC.md 가 같은 파일이다. (v4.29.2)
+@test "guard: 대소문자만 바꾼 이름과 경로도 같은 보호 대상으로 본다" {
+  freeze
+  [ "$(guard 'Tests/Acceptance/t1.sh')" = "BLOCK" ]
+  [ "$(guard 'TESTS\ACCEPTANCE\t1.sh')" = "BLOCK" ]
+  [ "$(guard '.claude/ACCEPTANCE-UNLOCK.json')" = "BLOCK" ]
+  printf '{"currentPhase":"phase_2"}\n' > .claude-full-auto-progress.json
+  [ "$(guard 'spec.md')" = "BLOCK" ]
+  [ "$(guard 'Docs/Specs/a.md')" = "BLOCK" ]
+  [ "$(guard 'claude.md')" = "BLOCK" ]
+  run_gate acceptance-unlock --approved-by-user --reason "스펙 모순 수정"
+  [ "$(guard 'spec.md')" = "WARN" ]
+  [ "$(guard 'Tests/Acceptance/t1.sh')" = "WARN" ]
+  [ "$(guard 'Overview.md')" = "BLOCK" ]
+}
+
 # ─── (3) 재동결이 토큰을 소비 ───
 
 @test "freeze: --approved-by-user 재동결이 토큰을 소비하고 사유를 기록" {

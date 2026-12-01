@@ -213,6 +213,16 @@ WHY_OK="세션 스토어 없이 수평 확장해야 하고 만료 규약이 SPEC
   [ -z "$out" ]
 }
 
+# Windows 와 macOS 의 파일 시스템은 대소문자를 가리지 않는다. 대문자로 쓴 이름도 같은 파일이다. (v4.29.2)
+@test "protect-files-guard: 보호 파일 이름의 대소문자만 바꿔도 차단" {
+  local p out
+  for p in '.claude/ACL-DECISIONS.JSONL' '.CLAUDE-VERIFICATION.JSON' '.claude/Ralph-Loop.Local.md' \
+           '.claude/Acceptance-Unlock.json' 'E:\proj\.claude\Acl-Decisions.jsonl'; do
+    out=$(jq -n --arg p "$p" '{tool_input:{file_path:$p}}' | bash "$SCRIPT_DIR/../hooks/protect-files-guard.sh" 2>/dev/null || true)
+    printf '%s' "$out" | grep -q '"decision": *"block"' || { echo "not blocked: $p"; return 1; }
+  done
+}
+
 # ─── --list ───
 
 @test "record-decision: 스테일 락(owner 메타 30초 초과)은 회수하고 기록한다" {

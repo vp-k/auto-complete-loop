@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# bash-guards.bats — 통합 Bash 가드 중 check_no_verify(토크나이저 기반) 검증
+# bash-guards.bats — 통합 Bash 가드 중 check_git(셸 어휘 분석기 기반) 검증
 # 회귀 고정: (1) 여러 줄 큰따옴표 메시지 안의 --no-verify 오탐 금지
 #            (2) -nm 등 n 이 마지막이 아닌 결합 단축 플래그 오검 금지
 
@@ -338,4 +338,154 @@ EOF')" = "PASS" ]
   printf '%s' "$out" | grep -q '파싱에 실패'
   out=$(env -u CLAUDE_HOOK_INPUT bash "$HOOK" </dev/null 2>/dev/null)
   [ -z "$out" ]
+}
+
+# ─── v4.29.2 우회 틈과 오탐 ───
+# 가드는 셸이 실제로 실행할 낱말로 판정한다. 줄바꿈은 명령 경계이고, heredoc 본문은 데이터다.
+# 셸은 따옴표를 벗기므로 "--no-verify" 도 플래그다. 값인지는 위치로만 정한다.
+# Windows 의 jq 는 여러 줄 명령을 CRLF 로 넘긴다. \r\n 쌍둥이는 리눅스와 macOS 에서도 그 경로를 돈다.
+
+@test "v4.29.2 틈: 둘째 줄의 git commit -n 과 push --no-verify 차단 (LF, CRLF)" {
+  [ "$(run_guard $'git status\ngit commit -n -m x')" = "BLOCK" ]
+  [ "$(run_guard $'git status\r\ngit commit -n -m x')" = "BLOCK" ]
+  [ "$(run_guard $'echo ok\ngit push --no-verify origin main')" = "BLOCK" ]
+}
+
+@test "v4.29.2 틈: 백슬래시 줄 잇기로 나눈 낱말 차단" {
+  [ "$(run_guard $'git com\\\nmit -n -m x')" = "BLOCK" ]
+  [ "$(run_guard $'git commit --no-\\\nverify -m x')" = "BLOCK" ]
+  [ "$(run_guard $'git commit \\\r\n  -n -m x')" = "BLOCK" ]
+  [ "$(run_guard $'git \\\n  commit \\\n  --no-verify -m x')" = "BLOCK" ]
+}
+
+@test "v4.29.2 틈: 이스케이프된 백슬래시 뒤 줄바꿈은 줄 잇기가 아니다" {
+  [ "$(run_guard $'echo a \\\\\ngit commit -n -m x')" = "BLOCK" ]
+  [ "$(run_guard $'echo a \\\\\nrm -f .claude/ralph-loop.local.md')" = "BLOCK" ]
+}
+
+@test "v4.29.2 틈: 대문자 GIT 과 경로나 .exe 로 쓴 git 차단" {
+  [ "$(run_guard 'GIT commit -n -m x')" = "BLOCK" ]
+  [ "$(run_guard 'Git commit --no-verify -m x')" = "BLOCK" ]
+  [ "$(run_guard 'git.exe commit -n -m x')" = "BLOCK" ]
+  [ "$(run_guard 'GIT.EXE push --no-verify')" = "BLOCK" ]
+  # Git Bash 는 jq.exe 에 넘기는 /usr/bin/... 인자를 Windows 경로로 바꾼다. 훅은 stdin 으로 받으므로 테스트에서만 변환을 끈다
+  [ "$(MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' run_guard '/usr/bin/git commit -n -m x')" = "BLOCK" ]
+  [ "$(run_guard '"C:\Program Files\Git\cmd\git.exe" commit -n -m x')" = "BLOCK" ]
+}
+
+@test "v4.29.2 틈: 줄여 쓴 --no-verify 차단" {
+  [ "$(run_guard 'git commit --no-veri -m x')" = "BLOCK" ]
+  [ "$(run_guard 'git push --no-verif origin main')" = "BLOCK" ]
+  [ "$(run_guard 'git push --no-verify-tls')" = "PASS" ]
+}
+
+@test "v4.29.2 틈: 따옴표로 감싼 플래그도 셸이 벗기므로 차단" {
+  [ "$(run_guard 'git commit "--no-verify" -m x')" = "BLOCK" ]
+  [ "$(run_guard "git commit '-n' -m x")" = "BLOCK" ]
+  [ "$(run_guard 'git push origin main "--no-verify"')" = "BLOCK" ]
+  [ "$(run_guard 'git commit -m "--no-verify"')" = "PASS" ]
+}
+
+@test "v4.29.2 틈: git -c core.hooksPath 로 훅 경로를 바꾼 commit, push 차단" {
+  [ "$(run_guard 'git -c core.hooksPath=/dev/null commit -m x')" = "BLOCK" ]
+  [ "$(run_guard 'git -c CORE.HOOKSPATH=x push origin main')" = "BLOCK" ]
+  [ "$(run_guard 'git --config-env=core.hooksPath=H commit -m x')" = "BLOCK" ]
+  [ "$(run_guard 'git --config-env core.hooksPath=H commit -m x')" = "BLOCK" ]
+  [ "$(run_guard 'git -c core.hooksPath=x status')" = "PASS" ]
+}
+
+@test "v4.29.2 틈: 변수 대입, 부분 셸, 명령 치환 안의 git 차단" {
+  [ "$(run_guard 'GIT_AUTHOR_NAME=x git commit -n -m x')" = "BLOCK" ]
+  [ "$(run_guard '(git commit -n -m x)')" = "BLOCK" ]
+  [ "$(run_guard 'echo `git commit -n -m x`')" = "BLOCK" ]
+  [ "$(run_guard 'echo "$(git commit -n -m x)"')" = "BLOCK" ]
+  [ "$(run_guard 'out=$(git push --no-verify)')" = "BLOCK" ]
+}
+
+@test "v4.29.2 틈: 예약어와 감싸는 명령 뒤의 git 차단" {
+  [ "$(run_guard 'if git commit -n -m x; then :; fi')" = "BLOCK" ]
+  [ "$(run_guard '{ git commit -n -m x; }')" = "BLOCK" ]
+  [ "$(run_guard '! git commit -n -m x')" = "BLOCK" ]
+  [ "$(run_guard 'time git commit -n -m x')" = "BLOCK" ]
+  [ "$(run_guard 'env -u FOO git commit -n -m x')" = "BLOCK" ]
+  [ "$(run_guard 'sudo -u root git push --no-verify')" = "BLOCK" ]
+  [ "$(run_guard 'nice -n 5 git commit --no-verify -m x')" = "BLOCK" ]
+}
+
+@test "v4.29.2 틈: [AUTO] 대문자 표식과 GIT, git.exe 의 [auto] 커밋도 US-ID 검사" {
+  [ "$(run_guard "git commit -m '[AUTO] add login'")" = "BLOCK" ]
+  [ "$(run_guard "GIT commit -m '[auto] add login'")" = "BLOCK" ]
+  [ "$(run_guard "git.exe commit -m '[auto] add login'")" = "BLOCK" ]
+  [ "$(run_guard "git commit -m '[AUTO] add login [US-F-001]'")" = "PASS" ]
+  [ "$(run_guard "git commit -m '[AUTO] Scaffolding'")" = "PASS" ]
+}
+
+@test "v4.29.2 틈: -F - heredoc 으로 준 [auto] 메시지도 US-ID 검사" {
+  [ "$(run_guard $'git commit -F - <<\'EOF\'\n[auto] add login\nEOF')" = "BLOCK" ]
+  [ "$(run_guard $'git commit -F - <<\'EOF\'\n[auto] add login [US-B-002]\nEOF')" = "PASS" ]
+}
+
+@test "v4.29.2 틈: 보호 파일 이름을 대문자로 써도 차단" {
+  [ "$(run_guard 'rm -f .claude/RALPH-LOOP.local.md')" = "BLOCK" ]
+  [ "$(run_guard 'echo {} > .CLAUDE-VERIFICATION.JSON')" = "BLOCK" ]
+  [ "$(run_guard 'rm .claude/Acceptance-Unlock.json')" = "BLOCK" ]
+  [ "$(run_guard 'echo x >> .claude/ACL-DECISIONS.JSONL')" = "BLOCK" ]
+  [ "$(run_guard 'cat .claude/RALPH-LOOP.local.md')" = "PASS" ]
+}
+
+@test "v4.29.2 틈: 경로, .exe, 대문자, 백슬래시로 쓴 쓰기 명령 차단" {
+  # Git Bash 는 jq.exe 에 넘기는 /usr/bin/... 인자를 Windows 경로로 바꾼다. 훅은 stdin 으로 받으므로 테스트에서만 변환을 끈다
+  [ "$(MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' run_guard '/usr/bin/rm -f .claude/ralph-loop.local.md')" = "BLOCK" ]
+  [ "$(run_guard 'rm.exe -f .claude/ralph-loop.local.md')" = "BLOCK" ]
+  [ "$(run_guard 'RM -f .claude/ralph-loop.local.md')" = "BLOCK" ]
+  [ "$(run_guard '\rm -f .claude/ralph-loop.local.md')" = "BLOCK" ]
+}
+
+@test "v4.29.2 틈: 줄 잇기로 나눈 쓰기 명령과 보호 파일 차단" {
+  [ "$(run_guard $'rm -f \\\n  .claude/ralph-loop.local.md')" = "BLOCK" ]
+  [ "$(run_guard $'sed -i s/a/b/ \\\n  .claude-verification.json')" = "BLOCK" ]
+}
+
+# 4.28.2 릴리스 커밋이 실제로 막힌 명령과 같은 모양이다. 본문 한 줄이 --no-verify 를 설명한다.
+@test "v4.29.2 오탐: heredoc 커밋 메시지 본문의 --no-verify 는 통과 (LF, CRLF)" {
+  local cmd
+  cmd=$'cd /repo && git add a b 2>/dev/null && git diff --cached --stat && git commit -q -F - <<\'EOF\'\nperf: 훅 명령이 bash로 스크립트를 직접 부름\n\n세션 시작 주입, 보호 파일 차단, --no-verify 차단이 모두 동작했다.\n\nCo-Authored-By: Claude <noreply@anthropic.com>\nEOF\ngit log -1 --format=\'%h %s\' && git status --short && git push 2>&1 | tail -1'
+  [ "$(run_guard "$cmd")" = "PASS" ]
+  [ "$(run_guard "${cmd//$'\n'/$'\r\n'}")" = "PASS" ]
+}
+
+# 가장 흔한 커밋 모양이다. 본문 건너뛰기가 따옴표와 괄호 상태보다 앞서야 한다.
+@test "v4.29.2 오탐: \$(cat <<'EOF') 본문의 따옴표, 괄호, 백틱, git 줄은 데이터" {
+  local cmd
+  cmd=$'git commit -m "$(cat <<\'EOF\'\nfix: don\'t break\na lone " quote ) and ` tick\ngit commit -n -m x\nEOF\n)"'
+  [ "$(run_guard "$cmd")" = "PASS" ]
+  [ "$(run_guard "$cmd"$'\ngit commit -n -m y')" = "BLOCK" ]
+  [ "$(run_guard "$cmd"$'\ngit status')" = "PASS" ]
+}
+
+@test "v4.29.2 오탐: \$(cat <<'EOF') 로 준 [auto] 메시지는 본문의 US-ID 로 판정" {
+  [ "$(run_guard $'git commit -m "$(cat <<\'EOF\'\n[auto] add login [US-F-001]\nEOF\n)"')" = "PASS" ]
+  [ "$(run_guard $'git commit -m "$(cat <<\'EOF\'\n[auto] add login\nEOF\n)"')" = "BLOCK" ]
+}
+
+@test "v4.29.2 오탐: heredoc 본문의 git commit -n 은 데이터" {
+  [ "$(run_guard $'cat > notes.md <<\'EOF\'\ngit commit -n -m x\nEOF')" = "PASS" ]
+  [ "$(run_guard $'cat > notes.md <<-EOF\n\tgit push --no-verify\n\tEOF\ngit status')" = "PASS" ]
+}
+
+@test "v4.29.2 오탐: -m 값에 붙은 n 과 값 자리의 플래그 모양은 통과" {
+  [ "$(run_guard 'git commit -minit')" = "PASS" ]
+  [ "$(run_guard 'git commit -am "init"')" = "PASS" ]
+  [ "$(run_guard 'git commit -m --no-verify')" = "PASS" ]
+  [ "$(run_guard 'git commit -m x -- -n')" = "PASS" ]
+  [ "$(run_guard 'git commit -S -n -m x')" = "BLOCK" ]
+}
+
+@test "v4.29.2 오탐: 여러 줄 메시지의 줄이 u- 로 시작해도 통과" {
+  [ "$(run_guard $'git commit -m "fix:\nu-turn handling\nq-n note"')" = "PASS" ]
+}
+
+@test "v4.29.2 오탐: 산술 확장의 << 는 heredoc 이 아니다" {
+  [ "$(run_guard 'echo $((1<<2)); git status')" = "PASS" ]
+  [ "$(run_guard $'echo $((1<<2))\ngit commit -n -m x')" = "BLOCK" ]
 }

@@ -489,3 +489,113 @@ EOF')" = "PASS" ]
   [ "$(run_guard 'echo $((1<<2)); git status')" = "PASS" ]
   [ "$(run_guard $'echo $((1<<2))\ngit commit -n -m x')" = "BLOCK" ]
 }
+
+# 사전 필터는 따옴표만 지웠다. $'…' 와 $"…" 의 $ 가 g, i, t 사이에 남아 분석기를 아예 건너뛰었다
+@test "v4.29.3 틈: \$'…' 와 \$\"…\" 로 쪼갠 git 도 차단" {
+  [ "$(run_guard "g\$'i't commit -n -m x")" = "BLOCK" ]
+  [ "$(run_guard 'g$"i"t commit --no-verify -m x')" = "BLOCK" ]
+  [ "$(run_guard "g\$''it push --no-verify")" = "BLOCK" ]
+  [ "$(run_guard "gi\$'t' commit -n -m x")" = "BLOCK" ]
+}
+
+@test "v4.29.3 오탐: 큰따옴표 안의 \$' 는 글자 그대로라 통과" {
+  [ "$(run_guard $'echo "g$\'i\'t commit -n"')" = "PASS" ]
+}
+
+# 명령 자리의 낱말이 실행 때 정해지면 분석기는 그 명령을 몰라 그냥 넘겼다
+@test "v4.29.3 틈: 명령 자리의 낱말이 실행 때 정해져도 뒤의 git 인자를 본다" {
+  [ "$(run_guard '"$GIT" commit --no-verify -m x')" = "BLOCK" ]
+  [ "$(run_guard '$(which git) commit -n -m x')" = "BLOCK" ]
+  [ "$(run_guard 'g$()it commit -n -m x')" = "BLOCK" ]
+  [ "$(run_guard 'g``it commit -n -m x')" = "BLOCK" ]
+  [ "$(run_guard '"$SHELL" -c "git commit -n -m x"')" = "BLOCK" ]
+  [ "$(run_guard 'sudo "$GIT" push --no-verify')" = "BLOCK" ]
+}
+
+@test "v4.29.3 틈: 값이 비는 낱말 뒤의 git 도 명령이다" {
+  [ "$(run_guard '$(echo) git commit -n -m x')" = "BLOCK" ]
+  [ "$(run_guard '$EMPTY git commit -n -m x')" = "BLOCK" ]
+}
+
+@test "v4.29.3 오탐: 실행 때 정해지는 명령의 보통 쓰임은 통과" {
+  [ "$(run_guard '"$PY" x.py')" = "PASS" ]
+  [ "$(run_guard '$EDITOR notes.txt')" = "PASS" ]
+  [ "$(run_guard '"$PY" -m pip install -U x')" = "PASS" ]
+  [ "$(run_guard '"$PY" -c "print(1)"')" = "PASS" ]
+  [ "$(run_guard '$(npm bin)/eslint --fix src')" = "PASS" ]
+  [ "$(run_guard 'echo "$(date)" && git status')" = "PASS" ]
+}
+
+@test "v4.29.3 비용: 실행 때 정해지는 명령 뒤 인자에 git commit -n 을 적으면 막는다" {
+  # 감싸는 명령(sudo, env 등)과 같은 규칙이다. 값이 빈 낱말 뒤의 git 을 놓치지 않으려고 받아들인 비용이다
+  [ "$(run_guard '"$PY" tool.py git commit -n -m x')" = "BLOCK" ]
+}
+
+# $'…' 에 백슬래시가 있으면 값을 모른다고 보고 넘겼다
+@test "v4.29.3 틈: \$'…' 이스케이프로 만든 git, 하위 명령, 플래그도 차단" {
+  [ "$(run_guard "g\$'\\x69't commit -n -m x")" = "BLOCK" ]
+  [ "$(run_guard "git commit \$'-\\x6e' -m x")" = "BLOCK" ]
+  [ "$(run_guard "git com\$'\\x6d'it -n -m x")" = "BLOCK" ]
+  [ "$(run_guard "git \$'\\x63ommit' --no-verify -m x")" = "BLOCK" ]
+  [ "$(run_guard "bash -c \"g\\\$'i't commit -n -m x\"")" = "BLOCK" ]
+}
+
+@test "v4.29.3 틈: 겹마다 떨어진 \$ 와 ' 로 만든 \$'…' 도 필터가 넘긴다" {
+  [ "$(run_guard "bash -c \"git com\\\$\"\"'\\x6d'it -n -m x\"")" = "BLOCK" ]
+}
+
+@test "v4.29.3 안전: \$'…' 를 풀 때 안의 글자를 실행하지 않는다" {
+  cd "$BATS_TEST_TMPDIR"
+  run_guard "echo \$'\\'\$(touch m1)\\''" >/dev/null
+  run_guard "echo \$'a\\\\'\$(touch m2)'" >/dev/null
+  run_guard "echo \$'\\x41\$(touch m3)" >/dev/null
+  run_guard "git commit -m \$'\\x41\\\`touch m4\\\`'" >/dev/null
+  [ ! -e m1 ]
+  [ ! -e m2 ]
+  [ ! -e m3 ]
+  [ ! -e m4 ]
+}
+
+# 셸은 낱말을 읽기 전에 줄 잇기를 지운다. 분석기는 $ 와 연산자 바로 뒤 글자만 보고 판정했다
+@test "v4.29.3 틈: 연산자 사이의 줄 잇기를 셸처럼 지운다" {
+  [ "$(run_guard $'g$\\\n\'i\'t commit -n -m x')" = "BLOCK" ]
+  [ "$(run_guard $'g$\\\n{G} commit -n -m x')" = "BLOCK" ]
+  [ "$(run_guard $'g$\\\n(echo)it commit -n -m x')" = "BLOCK" ]
+  [ "$(run_guard $'git commit 2>\\\n&1 -n -m x')" = "BLOCK" ]
+  [ "$(run_guard $'git commit &\\\n> /dev/null -n -m x')" = "BLOCK" ]
+  [ "$(run_guard $'git commit >\\\n| out -n -m x')" = "BLOCK" ]
+  [ "$(run_guard $'bash <\\\n<\\\n< \'git commit -n -m x\'')" = "BLOCK" ]
+}
+
+@test "v4.29.3 오탐: 줄 잇기로 나눈 << 도 heredoc 이라 본문은 데이터" {
+  [ "$(run_guard $'cat <\\\n<EOF\ngit commit -n -m x\nEOF')" = "PASS" ]
+}
+
+@test "v4.29.3 회귀: 겹마다 떨어진 줄 잇기로 나눈 commit 도 필터가 넘긴다" {
+  [ "$(run_guard $'bash -c \'git com\\\'"\n"\'mit -n -m x\'')" = "BLOCK" ]
+  [ "$(run_guard $'bash -c \'git pu\\\'"\n"\'sh --no-verify\'')" = "BLOCK" ]
+}
+
+@test "v4.29.3 회귀: <<- 본문의 줄 앞 탭을 빼고 줄 잇기로 이은 commit 도 필터가 넘긴다" {
+  # 구분자를 인용하면 bash 는 본문의 줄 잇기를 그대로 두고 줄 앞 탭만 뺀다. 본문을 읽는 bash 가 com 과 mit 을 잇는다
+  [ "$(run_guard $'bash <<-\'EOF\'\n\tgit com\\\n\tmit -n -m x\nEOF')" = "BLOCK" ]
+}
+
+# 아래 세 틈은 무작위로 숨긴 명령을 실제 bash 로 돌려 찾았다
+@test "v4.29.3 틈: eval 은 끝에 빈칸을 붙이지 않는다. 마지막 줄이 heredoc 구분자다" {
+  [ "$(run_guard $'eval "bash <<-\'EOF\'\n\tgit com\\\\\n\tmit -n -m x\n\tEOF"')" = "BLOCK" ]
+}
+
+@test "v4.29.3 틈: 끝 구분자가 없는 heredoc 은 남은 글 전체가 본문이다" {
+  [ "$(run_guard $'bash <<-\'EOF\'\n\tgit com\\\n\tmit -n -m x')" = "BLOCK" ]
+}
+
+@test "v4.29.3 틈: 셸은 스크립트 이름을 PATH 에서 찾는다. git 이 스크립트면 실행된다" {
+  [ "$(run_guard 'bash git commit -n -m x')" = "BLOCK" ]
+  [ "$(run_guard 'sh /usr/bin/git push --no-verify')" = "BLOCK" ]
+}
+
+@test "v4.29.3 오탐: 이름이 git 이 아닌 스크립트의 인자는 보지 않는다" {
+  [ "$(run_guard 'bash ./scripts/push.sh')" = "PASS" ]
+  [ "$(run_guard 'sh git-push.sh --no-verify')" = "PASS" ]
+}

@@ -78,7 +78,11 @@ strip_quotes() {
 #   - 셸은 따옴표를 벗긴다. "--no-verify" 도 플래그다. 값인지는 위치로만 정한다. -m 다음 낱말은 값이다.
 #   - 백슬래시 줄 잇기, $( ), 백틱, ( ), 변수 대입, 예약어, 감싸는 명령(env, sudo, time 등) 뒤의 git 도 본다.
 #   - bash -c 의 문자열, eval 의 인자, 셸에 넘긴 heredoc 은 다시 분석한다.
-# 보지 못하는 것: 변수 값, alias, 스크립트 파일, git config 로 바꾼 설정. 목록은 CHANGELOG 4.29.2 에 있다.
+#   - $'…' 의 이스케이프는 bash 로 푼다. 연산자 글자 사이의 줄 잇기도 셸처럼 지운다.
+#   - 명령 자리 낱말이 실행 때 정해지면("$GIT", $(which git)) git 이나 셸로 보고 뒤 인자를 검사한다.
+# 사전 필터 _acl_may 는 분석기가 막을 수 없는 명령만 건너뛴다. 근거는 그 함수 위 설명에 있다.
+# 보지 못하는 것: 변수 값, alias, 스크립트 파일, git config 로 바꾼 설정, 인자 낱말 안의 명령 치환(com$()mit).
+#   목록은 CHANGELOG 4.29.3 에 있다.
 # 성능: 아래에서 LC_ALL=C 로 바이트 단위로 다룬다. 특수 문자 사이를 한 번에 잘라 내고 글자 단위로 돌지 않는다.
 #       주 루프는 남은 원문을 _ACL_WIN 길이만큼만 잘라 본다. 남은 원문 전체를 매번 복사하면 긴 명령에서 시간이 제곱으로 는다.
 
@@ -157,12 +161,46 @@ _acl_pop() {
   return 0
 }
 
-# 다시 분석할 문자열을 큐에 넣는다. git 이 없으면 검사할 것이 없으므로 넣지 않는다.
+# 사전 필터. 분석기가 막을 수 있는 문자열이면 0 을 돌려준다. bash 내장 비교만 쓰고 프로세스를 띄우지 않는다.
+# 분석기는 하위 명령이 정확히 commit 이나 push 인 git 만 막는다. 이 낱말이 만들어질 수 없으면 건너뛴다.
+#   - 분석기는 낱말을 만들 때 원문에서 ' " \ $ 줄바꿈만 뺀다. <<- 본문은 줄 앞 탭도 뺀다.
+#   - 다시 분석하는 문자열도 바깥 원문에서 이 글자만 빠진 것이다. eval 은 낱말을 빈칸으로 이으므로 글자가 새로 붙지 않는다.
+#   - 그래서 이 여섯 글자를 모두 빼도 commit 과 push 가 없으면 분석기도 막지 않는다.
+#   - 예외는 $'…' 의 이스케이프다. 어느 겹의 $' 든 원문에서는 $ 와 ' 사이에 위 여섯 글자만 있다.
+#     " \ 줄바꿈 탭을 빼면 그 사이에는 $ 와 ' 만 남는다. $ 로 시작해 ' 로 끝나는 이런 글자열에는 늘 $' 가 있다.
+#     그래서 이 네 글자를 뺀 뒤 $' 가 있고 원문에 \ 가 있으면 분석기로 넘긴다.
+_acl_may() {
+  case $1 in *[Cc][Oo][Mm][Mm][Ii][Tt]*|*[Pp][Uu][Ss][Hh]*) return 0 ;; esac
+  case $1 in *[\'\"\\\$$'\n\t']*) ;; *) return 1 ;; esac
+  local f=$1 e=0
+  case $1 in *\$*) case $1 in *\'*) case $1 in *\\*) e=1 ;; esac ;; esac ;; esac
+  if (( e )); then
+    _acl_del "$f" $'"\\\n\t'; f=$_AD
+    case $f in *\$\'*) return 0 ;; esac
+    _acl_del "$f" "'\$"; f=$_AD
+  else
+    _acl_del "$f" $'\'"\\$\n\t'; f=$_AD
+  fi
+  case $f in *[Cc][Oo][Mm][Mm][Ii][Tt]*|*[Pp][Uu][Ss][Hh]*) return 0 ;; esac
+  return 1
+}
+
+# $1 에서 $2 의 글자를 모두 뺀 결과를 _AD 에 둔다.
+# ${s//[…]/} 대신 IFS 로 쪼개 다시 잇는다. 치환은 맞는 글자가 많으면 시간이 제곱으로 는다
+_acl_del() {
+  local -a p=(); local o=$IFS
+  IFS=$2
+  case $- in *f*) p=($1) ;; *) set -f; p=($1); set +f ;; esac
+  IFS=$o
+  _AD=''
+  (( ${#p[@]} == 0 )) || printf -v _AD '%s' "${p[@]}"
+  return 0
+}
+
+# 다시 분석할 문자열을 큐에 넣는다. 분석기가 막을 수 없는 문자열은 넣지 않는다.
 # $1 문자열, $2 모드 (0 명령, 2 확장만 보는 데이터)
 _acl_qcmd() {
-  local f=${1//"$_BSNL"/}
-  f=${f//[\'\"\\]/}
-  case $f in *[Gg][Ii][Tt]*) ;; *) return 0 ;; esac
+  _acl_may "$1" || return 0
   Q_TXT[QN]=$1; Q_MODE[QN]=${2:-0}; QN=$((QN + 1))
   return 0
 }
@@ -219,7 +257,10 @@ _acl_ansic() {
 }
 
 _acl_dollar() {
-  local c2=${src:i+1:1}
+  # 셸은 $ 와 다음 글자 사이의 줄 잇기도 지운다. g$\<NL>'i't 는 g$'i't 다.
+  # 아래 위치는 모두 i 기준이라 i 를 옮겨도 그대로 맞다
+  while [[ ${src:i+1:2} == "$_BSNL" ]]; do i=$((i + 2)); done
+  local c2=${src:i+1:1} t
   case $c2 in
     '(')
       if [[ ${src:i+2:1} == '(' ]] && _acl_arith $((i + 3)); then
@@ -237,9 +278,14 @@ _acl_dollar() {
     "'")
       if (( dq )); then word+='$'; i=$((i + 1))
       else
-        # $'…' 는 백슬래시가 있으면 값이 바뀐다. 그때만 동적으로 본다
+        # $'…' 는 백슬래시 이스케이프를 풀어야 값이 나온다. g$'\x69't 는 git 이다.
+        # 닫는 ' 가 있고, \X 짝을 지우면 ' 와 \ 가 남지 않을 때만 bash 로 푼다.
+        # 그러면 eval 이 읽는 것은 $'…' 글자열 하나뿐이다. 확장도 명령도 끼어들 수 없다. 아니면 값을 모른다고 본다
         _acl_ansic $((i + 2))
-        case $AC in *'\'*) wf+=d ;; esac
+        case $AC in *'\'*)
+          t=${AC//\\?/}
+          if (( AE <= n )) && [[ $t != *[\'\\]* ]]; then eval "AC=\$'$AC'"; else wf+=d; fi ;;
+        esac
         word+=$AC; wf+=q; i=$AE
       fi ;;
     '"')
@@ -253,7 +299,13 @@ _acl_dollar() {
 }
 
 _acl_redir() {
-  local c=${src:i:1} c2=${src:i+1:1} c3=${src:i+2:1}
+  # 셸은 연산자 글자 사이의 줄 잇기도 지운다. 2>\<NL>&1 은 2>&1 이고 <\<NL>< 는 heredoc 이다.
+  # 그래서 둘째, 셋째 글자는 줄 잇기를 건너뛴 위치 j2, j3 에서 읽는다
+  local c=${src:i:1} j2=$((i + 1)) j3 c2 c3
+  while [[ ${src:j2:2} == "$_BSNL" ]]; do j2=$((j2 + 2)); done
+  c2=${src:j2:1}; j3=$((j2 + 1))
+  while [[ ${src:j3:2} == "$_BSNL" ]]; do j3=$((j3 + 2)); done
+  c3=${src:j3:1}
   # 바로 앞에 붙은 2 나 {fd} 는 파일 서술자다. 낱말이 아니다
   if (( ws )) && [[ $wf != *q* && $word =~ $_ACL_FD_RE ]]; then
     word=''; ws=0; wf=''
@@ -263,24 +315,26 @@ _acl_redir() {
   if [[ $c == '<' ]]; then
     case $c2 in
       '<')
-        if [[ $c3 == '<' ]]; then phs=1; i=$((i + 3))
-        elif [[ $c3 == '-' ]]; then ph=2; i=$((i + 3))
-        else ph=1; i=$((i + 2)); fi ;;
-      '(') ws=1; wb=$i; _acl_push Q; i=$((i + 2)) ;;
-      '>'|'&') pr=1; i=$((i + 2)) ;;
+        if [[ $c3 == '<' ]]; then phs=1; i=$((j3 + 1))
+        elif [[ $c3 == '-' ]]; then ph=2; i=$((j3 + 1))
+        else ph=1; i=$((j2 + 1)); fi ;;
+      '(') ws=1; wb=$i; _acl_push Q; i=$((j2 + 1)) ;;
+      '>'|'&') pr=1; i=$((j2 + 1)) ;;
       *) pr=1; i=$((i + 1)) ;;
     esac
   else
     case $c2 in
-      '(') ws=1; wb=$i; _acl_push Q; i=$((i + 2)) ;;
-      '>'|'|'|'&') pr=1; i=$((i + 2)) ;;
+      '(') ws=1; wb=$i; _acl_push Q; i=$((j2 + 1)) ;;
+      '>'|'|'|'&') pr=1; i=$((j2 + 1)) ;;
       *) pr=1; i=$((i + 1)) ;;
     esac
   fi
   return 0
 }
 
-# 비인용 줄바꿈: 걸린 heredoc 본문을 읽어 데이터로 둔다. 끝 구분자가 없으면 아무것도 건너뛰지 않는다.
+# 비인용 줄바꿈: 걸린 heredoc 본문을 읽어 데이터로 둔다.
+# 끝 구분자가 없으면 셸은 남은 글 전체를 본문으로 읽는다. 분석기도 그것을 본문으로 넘긴다.
+# 다만 구분자를 셸과 다르게 읽었을 수 있으므로 남은 글을 건너뛰지 않고 명령으로도 읽는다
 _acl_nl() {
   i=$((i + 1))
   local h=0 d body pre tmp line t r adv found
@@ -294,22 +348,23 @@ _acl_nl() {
         t=$line
         while [[ $t == "$_TAB"* ]]; do t=${t#"$_TAB"}; done
         if [[ $t == "$d" ]]; then found=1; adv=$((adv + ${#line} + 1)); break; fi
+        body+=$t$'\n'
         [[ $line != "$r" ]] || break
-        body+=$t$'\n'; adv=$((adv + ${#line} + 1)); r=${r:${#line}+1}
+        adv=$((adv + ${#line} + 1)); r=${r:${#line}+1}
       done
-      (( found )) || break
-      i=$((i + adv))
     else
       tmp=$_NL${src:i}$_NL
       pre=${tmp%%"$_NL$d$_NL"*}
-      [[ $pre != "$tmp" ]] || break
-      body=${pre:1}
-      i=$((i + ${#pre} + ${#d} + 1))
+      found=1
+      if [[ $pre == "$tmp" ]]; then found=0; body=${src:i}$'\n'
+      else body=${pre:1}; adv=$((${#pre} + ${#d} + 1)); fi
     fi
-    if (( i > n )); then i=$n; fi
     S_HD[hd_g[h]]+=$body$'\n'
     # 구분자를 인용하지 않은 본문은 셸이 $( ) 와 백틱을 실행한다
     if (( ! hd_q[h] )); then _acl_qexp "$body"; fi
+    (( found )) || break
+    i=$((i + adv))
+    if (( i > n )); then i=$n; fi
     h=$((h + 1))
   done
   nh=0
@@ -320,7 +375,7 @@ _acl_nl() {
 # $1 원문, $2 모드 (0 명령, 2 확장만 보는 데이터: 인용 안 한 heredoc 본문, ${ }, $(( )) 의 내용)
 _acl_lex() {
   local src=$1
-  local mode=$2 n=${#src} i=0 c c2 rest chunk
+  local mode=$2 n=${#src} i=0 j c c2 rest chunk
   local word='' ws=0 wf='' wb=0 dq=0 sg=0 pr=0 ph=0 phs=0 nh=0 fd=0
   local -a hd_d=() hd_s=() hd_g=() hd_q=()
   local -a F_K=() F_W=() F_WS=() F_WF=() F_WB=() F_SG=() F_DQ=() F_PR=() F_PH=() F_PHS=()
@@ -376,9 +431,14 @@ _acl_lex() {
       '$') (( ws )) || { ws=1; wb=$i; }; _acl_dollar ;;
       ';'|'|') _acl_emit; _acl_seg; i=$((i + 1)) ;;
       '&')
-        if [[ ${rest:1:1} == '>' ]]; then
+        # &> 와 &>> 도 글자 사이의 줄 잇기를 건너뛰어 읽는다
+        j=$((i + 1))
+        while [[ ${src:j:2} == "$_BSNL" ]]; do j=$((j + 2)); done
+        if [[ ${src:j:1} == '>' ]]; then
           _acl_emit
-          if [[ ${rest:2:1} == '>' ]]; then i=$((i + 3)); else i=$((i + 2)); fi
+          i=$((j + 1))
+          while [[ ${src:i:2} == "$_BSNL" ]]; do i=$((i + 2)); done
+          if [[ ${src:i:1} == '>' ]]; then i=$((i + 1)); fi
           pr=1
         else _acl_emit; _acl_seg; i=$((i + 1)); fi ;;
       '(')
@@ -537,7 +597,11 @@ _acl_shell() {
       -*c*) c=1 ;;
       [-+]*) ;;
       *)
-        if (( c )); then _acl_qcmd "$t"; fi
+        if (( c )); then _acl_qcmd "$t"; return 0; fi
+        # -c 가 없으면 이 낱말은 스크립트 파일이다. 셸은 / 가 없는 이름을 PATH 에서도 찾는다.
+        # git 이 스크립트(래퍼, 버전 관리 도구의 shim)면 bash git commit -n 이 그대로 실행된다
+        _acl_name "$t"
+        case $_AN in [Gg][Ii][Tt]) _acl_git "$k" "$g" ;; esac
         return 0 ;;
     esac
   done
@@ -548,12 +612,14 @@ _acl_shell() {
   return 0
 }
 
+# eval 은 인자를 빈칸 하나로 잇는다. 끝에는 빈칸을 붙이지 않는다.
+# 끝 빈칸이 붙으면 마지막 줄의 heredoc 구분자가 EOF 가 아니라 "EOF " 가 되어 본문을 잘못 나눈다
 _acl_eval() {
-  local k=$1 s='' w
+  local k=$1 s='' w sep=''
   while (( k < cnt )); do
     w=${lst[k]}; k=$((k + 1))
     case ${W_FL[w]} in *[rhH]*) continue ;; esac
-    s+=${W_TXT[w]}' '
+    s+=$sep${W_TXT[w]}; sep=' '
   done
   if [[ -n $s ]]; then _acl_qcmd "$s"; fi
   return 0
@@ -572,6 +638,13 @@ _acl_scan_seg() {
         function) k=$((k + 2)); continue ;;
       esac
     fi
+    # 명령 자리의 낱말이 실행 때 정해진다: "$GIT", $(which git), g$()it.
+    # 값을 모르므로 git 이나 셸로 보고 뒤 인자를 검사한다. 값이 비면 셸은 다음 낱말을 명령으로 쓴다 ($EMPTY git …).
+    # 그래서 감싸는 명령처럼 뒤에서 git, 셸, eval 을 계속 찾는다.
+    # 이 낱말 자체를 eval 로는 보지 않는다. 인자마다 다시 분석해야 해 긴 스크립트가 분석 횟수 상한에 걸린다
+    case ${W_FL[w]} in
+      *d*) _acl_git $((k + 1)) "$g"; _acl_shell $((k + 1)) "$g"; wrap=1; k=$((k + 1)); continue ;;
+    esac
     _acl_name "$t"
     case $_AN in
       [Gg][Ii][Tt]) _acl_git $((k + 1)) "$g"; return 0 ;;
@@ -600,9 +673,9 @@ _acl_scan() {
 }
 
 check_git() {
-  # 사전 필터: git 으로 읽힐 낱말은 줄 잇기, 따옴표, 백슬래시를 빼면 g, i, t 가 붙어 있다 (bash 내장 비교, 프로세스 없음)
-  local flat=${JOINED//[\'\"\\]/}
-  case $flat in *[Gg][Ii][Tt]*) ;; *) return 0 ;; esac
+  # 사전 필터는 _acl_may 에 있다. git 이름이 아니라 commit, push 로 거른다.
+  # git 이름은 "$GIT" 나 g$()it 처럼 실행 때 정해질 수 있지만, 분석기가 막으려면 commit 이나 push 가 글자로 있어야 한다
+  _acl_may "$COMMAND" || return 0
   Q_TXT=("$COMMAND"); Q_MODE=(0); QN=1; _ACL_MSG_BAD=0
   local qi=0
   while (( qi < QN )); do

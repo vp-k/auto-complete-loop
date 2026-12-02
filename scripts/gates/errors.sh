@@ -39,6 +39,17 @@ ERR_TEXT_CAP=1500
 
 # 긴 자유 텍스트를 글자 단위로 자른다. 표준 입력으로 넘겨 인자 길이 한도를 피한다.
 # jq length와 슬라이스는 코드포인트를 세므로 한글이 글자 중간에서 끊기지 않는다.
+# 에스컬레이션 레벨별 예산을 변수 $1에 넣는다. L0=3, L1=3, L2=1, L3=3, L4=1, L5=0.
+# 표에 없는 레벨은 3이다. bash 3.2에는 연관 배열이 없어 case로 고른다.
+# Usage: _err_level_budget <var_name> <level>
+_err_level_budget() {
+  case "$2" in
+    L2|L4) printf -v "$1" '%s' 1 ;;
+    L5) printf -v "$1" '%s' 0 ;;
+    *) printf -v "$1" '%s' 3 ;;
+  esac
+}
+
 _err_cap_text() {
   printf '%s' "$1" | jq -Rrs --argjson n "$ERR_TEXT_CAP" \
     'if length > $n then .[0:$n] + " …(\(length - $n)자 생략)" else . end' 2>/dev/null \
@@ -81,9 +92,9 @@ cmd_record_error() {
   err_msg=${err_msg//$'\r'/}
   err_action=${err_action//$'\r'/}
 
-  # 에스컬레이션 레벨별 예산
-  # L0=3, L1=3, L2=1, L3=3, L4=1
-  local -A level_budget=( ["L0"]=3 ["L1"]=3 ["L2"]=1 ["L3"]=3 ["L4"]=1 ["L5"]=0 )
+  # 에스컬레이션 레벨별 예산은 _err_level_budget이 정한다.
+  local l4_budget
+  _err_level_budget l4_budget L4
 
   # 현재 errorHistory 읽기
   local current_err_type current_err_file current_count
@@ -104,7 +115,7 @@ cmd_record_error() {
       _append_escalation_lesson "$err_level" "$err_file" "$err_type" "$err_msg" "$current_escalation" || true
     fi
     current_escalation="$err_level"
-    current_budget="${level_budget[$err_level]:-3}"
+    _err_level_budget current_budget "$err_level"
   fi
 
   # --reset-count 시 카운터 리셋
@@ -226,7 +237,7 @@ cmd_record_error() {
     # L5는 최종 단계 — 항상 사용자 개입 필요
     echo "ACTION: L5 → 사용자 개입 필요"
     exit 3
-  elif [[ "$current_escalation" == "L4" ]] && [[ $current_count -ge ${level_budget[L4]} ]]; then
+  elif [[ "$current_escalation" == "L4" ]] && [[ $current_count -ge $l4_budget ]]; then
     # L5 상태를 progress 파일에 기록 (반복 간 추적 가능)
     jq_inplace "$PROGRESS_FILE" '
       .errorHistory.escalationLevel = "L5"
@@ -279,7 +290,8 @@ cmd_record_error() {
       [[ "${next_levels[$i]}" == "$current_escalation" ]] && current_idx=$i
     done
     local next_level="${next_levels[$((current_idx + 1))]:-L5}"
-    local next_budget="${level_budget[$next_level]:-3}"
+    local next_budget
+    _err_level_budget next_budget "$next_level"
     jq_inplace "$PROGRESS_FILE" --arg nl "$next_level" --argjson nb "$next_budget" '
       .errorHistory.escalationLevel = $nl
       | .errorHistory.escalationBudget = $nb

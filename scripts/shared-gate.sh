@@ -76,11 +76,16 @@
 set -euo pipefail
 
 # ─── bash 4+ 요구 검사 (M4) ───
-# gates/errors.sh는 `local -A`(연관 배열), gates/security.sh는 `local -A`,
-# 그리고 여러 게이트가 `${var^^}`(대문자 확장)를 사용한다 — 모두 bash 4+ 문법이다.
-# macOS 기본 /bin/bash는 3.2라 이 파일들을 source하는 순간 파싱/실행 에러로
-# shared-gate.sh 전체가 중단된다. 명확한 안내와 함께 조기 종료한다.
+# macOS 기본 /bin/bash는 3.2다. 연관 배열과 ${var^^} 같은 bash 4 문법은 게이트에서 뺐다.
+# tests/portability.bats가 이 문법이 다시 들어오지 않게 막는다.
+# 실제 bash 3.2에서 전체 게이트를 돌려 본 적은 아직 없다. 그래서 검사는 남긴다.
+# Finder로 띄운 앱은 PATH에 Homebrew가 없다. 그때 Homebrew bash가 있으면 그것으로 다시 실행한다.
 if [[ -z "${BASH_VERSINFO:-}" ]] || (( BASH_VERSINFO[0] < 4 )); then
+  for _acl_bash in /opt/homebrew/bin/bash /usr/local/bin/bash; do
+    if [[ -x "$_acl_bash" ]] && "$_acl_bash" -c '(( BASH_VERSINFO[0] >= 4 ))' 2>/dev/null; then
+      exec "$_acl_bash" "${BASH_SOURCE[0]}" ${1+"$@"}
+    fi
+  done
   echo "ERROR: shared-gate.sh requires bash 4 or newer (current: ${BASH_VERSION:-unknown})." >&2
   echo "  macOS ships bash 3.2 by default. Install a newer bash (e.g. 'brew install bash')" >&2
   echo "  and run with bash>=4." >&2

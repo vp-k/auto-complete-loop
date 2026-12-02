@@ -78,7 +78,9 @@ cmd_artifact_check() {
       '{"artifactCheck": {"timestamp": $ts, "projectType": $type, "artifactPath": $path, "result": $result}}' | write_json_atomic "$VERIFICATION_FILE"
   fi
 
-  echo "=== ARTIFACT CHECK: ${result^^} ==="
+  local result_uc
+  str_upper result_uc "$result"
+  echo "=== ARTIFACT CHECK: $result_uc ==="
   if [[ "$result" == "soft_fail" ]]; then
     return 1
   fi
@@ -126,7 +128,7 @@ cmd_docker_build_check() {
   # 실제 빌드 시도 (타임아웃 120초)
   echo "[docker-build-check] Building $dockerfile..."
   local build_output build_exit
-  build_output=$(timeout 120 docker build -f "$dockerfile" --no-cache --progress=plain . 2>&1) && build_exit=0 || build_exit=$?
+  build_output=$(run_with_timeout 120 docker build -f "$dockerfile" --no-cache --progress=plain . 2>&1) && build_exit=0 || build_exit=$?
 
   if [[ "$build_exit" -eq 0 ]]; then
     echo "[docker-build-check] Build successful"

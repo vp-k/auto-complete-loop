@@ -65,8 +65,9 @@ _activate() {
   # stdin은 15초 동안 열려 있다. stdin을 읽는 훅은 10초에 강제 종료되어 124가 된다.
   # 그래서 종료 코드 0이 "기다리지 않았다"의 판별이다. 경과 초는 검사하지 않는다.
   # Idle 우선순위와 코어 1개로 돌리면 다른 부하에 밀려 8초를 넘긴 실행이 실제로 있었다.
+  # macOS 기본 명령에는 timeout이 없다. 그래서 utils.sh의 run_with_timeout을 쓴다.
   _activate
-  run timeout 10 bash "$HOOK" < <(sleep 15 2>/dev/null 3>&-)
+  run run_with_timeout 10 bash "$HOOK" < <(sleep 15 2>/dev/null 3>&-)
   [ "$status" -eq 0 ]
   [[ "$(_ctx)" == *"[Subagent Rules]"* ]]
 }

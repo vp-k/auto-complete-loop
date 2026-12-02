@@ -339,7 +339,9 @@ cmd_design_polish_gate() {
       --argjson n "$dp_new" --argjson t "$dp_total" '{"newViolations": $n, "totalViolations": $t}')"
   fi
 
-  echo "=== DESIGN POLISH GATE: ${result^^} ==="
+  local result_uc
+  str_upper result_uc "$result"
+  echo "=== DESIGN POLISH GATE: ${result_uc} ==="
   if [[ "$result" == "fail" ]]; then
     return 1
   elif [[ "$result" == "soft_fail" ]]; then

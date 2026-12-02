@@ -56,9 +56,12 @@ fi
 RALPH_STATE_FILE=".claude/ralph-loop.local.md"
 
 # 임시 파일 정리 trap
+# 배열은 ${a[@]+"${a[@]}"} 꼴로 펼친다. bash 4.4 미만은 set -u 아래에서
+# 빈 배열의 "${a[@]}"를 unbound variable 오류로 본다. macOS 기본 bash는 3.2다.
+# 이 오류가 EXIT 트랩에서 나면 exit 0이 1로 바뀌고 훅 결정이 무시된다.
 TEMP_FILES=()
 cleanup() {
-  for f in "${TEMP_FILES[@]}"; do
+  for f in ${TEMP_FILES[@]+"${TEMP_FILES[@]}"}; do
     rm -f "$f"
   done
 }
@@ -352,7 +355,7 @@ if [[ "$COMPLETION_PROMISE" != "null" ]] && [[ -n "$COMPLETION_PROMISE" ]]; then
         FAILURE_REASONS="${FAILURE_REASONS}No progress files found (frontmatter unset, glob empty). "
       fi
     fi
-    for PROGRESS_FILE in "${PROGRESS_FILES_TO_CHECK[@]}"; do
+    for PROGRESS_FILE in ${PROGRESS_FILES_TO_CHECK[@]+"${PROGRESS_FILES_TO_CHECK[@]}"}; do
       VERIFIED_PROGRESS_FILES+=("$PROGRESS_FILE")
       if [[ -f "$PROGRESS_FILE" ]]; then
         # documents 배열이 있는 경우: 모든 문서가 completed인지 확인
@@ -702,7 +705,7 @@ if [[ "$COMPLETION_PROMISE" != "null" ]] && [[ -n "$COMPLETION_PROMISE" ]]; then
       echo "Auto Complete Loop: Promise verified. All conditions met."
 
       # A3: 세션 학습 추출 — progress 파일 삭제 전에 핵심 결정/패턴을 LESSON 포맷으로 저장
-      for pf in "${VERIFIED_PROGRESS_FILES[@]}"; do
+      for pf in ${VERIFIED_PROGRESS_FILES[@]+"${VERIFIED_PROGRESS_FILES[@]}"}; do
         if [[ -f "$pf" ]]; then
           # handoff 유무로 게이팅하지 않는다 — 범위 축소는 handoff 밖(phases.phase_2)에 있다.
           _has_extractable=$(jq 'has("handoff") or has("phases") or has("scopeReductions")' "$pf" 2>/dev/null || echo "false")
@@ -754,7 +757,7 @@ if [[ "$COMPLETION_PROMISE" != "null" ]] && [[ -n "$COMPLETION_PROMISE" ]]; then
       rm -f "$RALPH_STATE_FILE" ".claude/ralph-loop-failure-history.local"
       # 검증 완료된 progress/verification 파일 정리: 삭제 대신 아카이브 (오판 시 복구 가능)
       ARCHIVE_DIR="${ARCHIVE_ROOT}/$(date -u '+%Y%m%dT%H%M%SZ')"
-      for pf in "${VERIFIED_PROGRESS_FILES[@]}"; do
+      for pf in ${VERIFIED_PROGRESS_FILES[@]+"${VERIFIED_PROGRESS_FILES[@]}"}; do
         archive_or_remove "$pf" "$ARCHIVE_DIR"
       done
       archive_or_remove ".claude-verification.json" "$ARCHIVE_DIR"
@@ -837,7 +840,7 @@ if [[ "$COMPLETION_PROMISE" != "null" ]] && [[ -n "$COMPLETION_PROMISE" ]]; then
          && [[ "${_H[$_n-1]}" != "${_H[$_n-2]}" ]]; then
         STUCK_PATTERN="oscillation"
       elif [[ $_n -ge 6 ]]; then
-        _distinct=$(printf '%s\n' "${_H[@]}" | sort -u | wc -l | tr -d ' ' || true)
+        _distinct=$(printf '%s\n' ${_H[@]+"${_H[@]}"} | sort -u | wc -l | tr -d ' ' || true)
         if [[ "$_distinct" =~ ^[0-9]+$ ]] && [[ $_distinct -ge 3 ]]; then
           # 수렴 예외: 실패 게이트 집합이 단조 축소 중이면(각 iteration의 게이트 집합이
           # 직전의 부분집합 + 총 개수 순감소) "iteration마다 게이트를 하나씩 해결하며

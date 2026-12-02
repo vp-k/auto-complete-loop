@@ -60,7 +60,8 @@ EOF
   printf '# test plan\n- cases\n' > docs/test-plan.md
   cp "${SCRIPT_DIR%/scripts}/templates/DESIGN.md" docs/DESIGN.md
   # 템플릿 플레이스홀더 채우기 (작성 완료 상태로 만든다)
-  sed -i 's|<이 제품은 ___한 사람에게 ___한 인상을 주어야 한다>|바쁜 실무자에게 군더더기 없는 인상을 준다|' docs/DESIGN.md
+  sed -i.bak 's|<이 제품은 ___한 사람에게 ___한 인상을 주어야 한다>|바쁜 실무자에게 군더더기 없는 인상을 준다|' docs/DESIGN.md
+  rm -f docs/DESIGN.md.bak
 }
 teardown() { teardown_temp_dir; }
 
@@ -92,7 +93,8 @@ teardown() { teardown_temp_dir; }
 }
 
 @test "design: 제품 성격 섹션의 assumption 마커는 MAJOR" {
-  sed -i '/^## 1. 제품 성격/,/^## 2./ s|<!-- provenance: blocker -->|<!-- provenance: assumption: 아마 이런 느낌 -->|' docs/DESIGN.md
+  sed -i.bak '/^## 1. 제품 성격/,/^## 2./ s|<!-- provenance: blocker -->|<!-- provenance: assumption: 아마 이런 느낌 -->|' docs/DESIGN.md
+  rm -f docs/DESIGN.md.bak
   run run_gate spec-completeness --progress-file "$PF"
   [[ "$output" == *"assumption 마커"* ]]
 }
@@ -109,7 +111,8 @@ teardown() { teardown_temp_dir; }
 }
 
 @test "ui-states: UI States 표만 있고 AC-F가 happy path뿐이면 MAJOR" {
-  sed -i 's|  - AC-F-001-2: 메모가 0건이면 "아직 메모가 없습니다" 빈 상태를 표시한다|  - AC-F-001-2: 메모 제목이 굵게 표시된다|' SPEC.md
+  sed -i.bak 's|  - AC-F-001-2: 메모가 0건이면 "아직 메모가 없습니다" 빈 상태를 표시한다|  - AC-F-001-2: 메모 제목이 굵게 표시된다|' SPEC.md
+  rm -f SPEC.md.bak
   run run_gate spec-completeness --progress-file "$PF"
   [[ "$output" == *"하나도 반영되지 않음"* ]]
 }

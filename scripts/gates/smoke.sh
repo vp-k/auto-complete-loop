@@ -316,7 +316,9 @@ cmd_smoke_check() {
       '{"smokeCheck": {"timestamp": $ts, "command": $cmd, "port": $port, "result": $result, "strict": $strict, "endpoints": $endpoints}}' | write_json_atomic "$VERIFICATION_FILE"
   fi
 
-  echo "=== SMOKE CHECK: ${result^^} ==="
+  local result_uc
+  str_upper result_uc "$result"
+  echo "=== SMOKE CHECK: ${result_uc} ==="
   if [[ "$result" == "soft_fail" ]] || [[ "$result" == "fail" ]]; then
     append_gate_history "smoke-check" "fail" "{\"result\":\"$result\",\"port\":$port,\"endpoint_fail\":$endpoint_fail}"
     return 1
@@ -478,7 +480,9 @@ cmd_integration_smoke() {
   _record_integration_smoke "$result" "$checks_total" "$checks_pass" "$checks_fail"
 
   echo "[integration-smoke] Checks: $checks_pass/$checks_total passed"
-  echo "=== INTEGRATION SMOKE: ${result^^} ==="
+  local result_uc
+  str_upper result_uc "$result"
+  echo "=== INTEGRATION SMOKE: ${result_uc} ==="
   if [[ "$result" == "fail" ]]; then
     return 1
   fi
@@ -794,7 +798,9 @@ cmd_runtime_gate() {
     local is_result="pass"
     [[ "$is_fail" -gt 0 ]] && is_result="fail"
     _record_integration_smoke "$is_result" "$is_total" "$is_pass" "$is_fail"
-    echo "[runtime-gate] integrationSmoke: ${is_result^^} ($is_pass/$is_total)"
+    local is_result_uc
+    str_upper is_result_uc "$is_result"
+    echo "[runtime-gate] integrationSmoke: ${is_result_uc} ($is_pass/$is_total)"
     [[ "$is_result" == "fail" ]] && overall=1
   fi
   # scope_rc=2 (skip)은 integration-smoke 단독 실행과 동일하게 기록 없이 통과

@@ -36,6 +36,78 @@ require_jq() {
 
 timestamp() { date -u +"%Y-%m-%dT%H:%M:%SZ" 2>/dev/null || date +"%Y-%m-%dT%H:%M:%SZ"; }
 
+# ─── macOS 기본 환경 호환 ───
+# macOS 기본 bash는 3.2이고 기본 명령에 timeout이 없다.
+
+# $2를 대문자로 바꿔 변수 $1에 넣는다. bash 3.2에는 ${x^^}가 없다.
+# bash 4 이상은 내장 확장을 쓴다. 3.2에서만 tr 프로세스를 하나 띄운다.
+# Usage: str_upper <var_name> <string>
+str_upper() {
+  if (( BASH_VERSINFO[0] >= 4 )); then
+    eval "$1=\${2^^}"
+  else
+    printf -v "$1" '%s' "$(printf '%s' "$2" | LC_ALL=C tr '[:lower:]' '[:upper:]')"
+  fi
+}
+
+# 명령을 시간 제한 안에서 돌린다. 시간을 넘기면 124를 돌려준다. GNU timeout과 같은 규약이다.
+# timeout, gtimeout 순으로 찾고 둘 다 없으면 bash로 감시한다.
+# 찾을 때는 type -P만 쓴다. 내장 명령이라 프로세스를 띄우지 않는다.
+# Usage: run_with_timeout <seconds> <command> [args...]
+run_with_timeout() {
+  local secs="$1"
+  shift
+  if type -P timeout >/dev/null 2>&1; then
+    timeout "$secs" "$@"
+    return
+  fi
+  if type -P gtimeout >/dev/null 2>&1; then
+    gtimeout "$secs" "$@"
+    return
+  fi
+  _run_with_timeout_bash "$secs" "$@"
+}
+
+# timeout 명령이 없을 때 쓰는 감시 구현. 명령과 감시자를 각각 백그라운드로 띄운다.
+# 명령이 먼저 끝나면 감시자를 바로 죽인다. 그래서 감시 시간을 다 기다리지 않는다.
+_run_with_timeout_bash() {
+  local secs="$1" cmd_pid wd_pid rc wd_rc
+  shift
+  # &로 띄운 명령은 stdin이 /dev/null로 바뀐다. 입력 리다이렉트를 적어 두면 바뀌지 않는다.
+  "$@" <&0 &
+  cmd_pid=$!
+  # 감시자의 출력은 닫는다. 열어 두면 $( )가 감시자의 sleep이 끝날 때까지 기다린다.
+  (
+    # 명령이 바로 끝나면 sleep의 PID를 적기 전에 TERM이 온다. 그대로 두면 sleep이 남는다.
+    # 그래서 sleep을 띄우는 동안 온 TERM은 표시만 하고, 트랩을 건 뒤에 표시를 본다.
+    # sleep은 KILL로 죽인다. 막 띄운 sleep은 exec 전까지 이 트랩을 물려받아 TERM을 먹는다.
+    # sleep은 정리할 것이 없는 타이머라 KILL로 끝내도 된다.
+    # Windows의 bash는 exec 중인 자식에게 보낸 KILL을 잃기도 한다. 그러면 sleep이 끝까지 남는다.
+    # 남은 sleep이 호출한 쪽의 파이프를 쥐면 $( )와 bats가 sleep을 기다린다.
+    # 그래서 sleep에는 3번부터 9번 디스크립터를 닫아 넘긴다. 0, 1, 2는 위에서 이미 닫았다.
+    _rwt_term=''
+    trap '_rwt_term=1' TERM
+    sleep "$secs" 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&- &
+    _rwt_sleep=$!
+    trap 'kill -KILL "$_rwt_sleep" 2>/dev/null; exit 0' TERM
+    if [[ -n $_rwt_term ]]; then
+      kill -KILL "$_rwt_sleep" 2>/dev/null
+      exit 0
+    fi
+    wait "$_rwt_sleep"
+    # 시간이 다 됐다. 이제는 부모가 보내는 TERM으로 124를 잃지 않게 무시한다.
+    trap '' TERM
+    kill -TERM "$cmd_pid" 2>/dev/null && exit 124
+    exit 0
+  ) </dev/null >/dev/null 2>&1 &
+  wd_pid=$!
+  wait "$cmd_pid" && rc=0 || rc=$?
+  kill -TERM "$wd_pid" 2>/dev/null || true
+  wait "$wd_pid" && wd_rc=0 || wd_rc=$?
+  [[ $wd_rc -ne 124 ]] || return 124
+  return "$rc"
+}
+
 # ─── verification.json 기록 헬퍼 ───
 # 게이트 결과를 .claude-verification.json에 병합 기록한다 (stop-hook이 읽는 유일한 하드락 증거).
 # 파일이 없으면 생성. jq가 없으면 경고 후 무시 (게이트 자체 exit code 의미는 유지).

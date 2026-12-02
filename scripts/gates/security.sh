@@ -457,7 +457,9 @@ cmd_placeholder_check() {
       '{"placeholderCheck": {"timestamp": $ts, "result": $result, "count": $count}}' | write_json_atomic "$VERIFICATION_FILE"
   fi
 
-  echo "=== PLACEHOLDER CHECK: ${result^^} ==="
+  local result_uc
+  str_upper result_uc "$result"
+  echo "=== PLACEHOLDER CHECK: ${result_uc} ==="
   if [[ "$result" == "fail" ]]; then
     append_gate_history "placeholder-check" "fail" "{\"count\":$count}"
     return 1
@@ -482,33 +484,35 @@ cmd_external_service_check() {
     return 0
   fi
 
-  # 서비스별 키워드 → SDK/config 패턴 매핑
-  local -A service_keywords=(
-    ["payment"]="stripe|toss|portone|iamport|paypal|braintree"
-    ["oauth"]="nextauth|passport|oauth|google-auth|kakao.*auth|naver.*login"
-    ["email"]="nodemailer|sendgrid|ses|mailgun|postmark|resend"
-    ["sms"]="twilio|sens|aligo|coolsms"
-    ["storage"]="s3|cloudinary|uploadthing|multer.*s3"
-    ["push"]="firebase.*messaging|fcm|onesignal|expo.*notification"
-  )
-
   local total_services=0 missing_services=0 missing_list=""
 
-  for service in "${!service_keywords[@]}"; do
-    local spec_pattern
+  # 서비스마다 SPEC에서 찾을 키워드와 소스에서 찾을 SDK/config 패턴을 둔다.
+  # bash 3.2에는 연관 배열이 없어 case로 고른다.
+  for service in payment oauth email sms storage push; do
+    local spec_pattern sdk_pattern
     case "$service" in
-      payment) spec_pattern="결제|payment|pay|billing|checkout|주문.*완료" ;;
-      oauth)   spec_pattern="소셜.*로그인|social.*login|OAuth|카카오.*로그인|네이버.*로그인|구글.*로그인|SSO" ;;
-      email)   spec_pattern="이메일|email|메일.*발송|mail.*send|인증.*메일|verification.*email" ;;
-      sms)     spec_pattern="SMS|문자|인증.*번호|verification.*code.*sms" ;;
-      storage) spec_pattern="파일.*업로드|file.*upload|이미지.*저장|image.*storage|S3" ;;
-      push)    spec_pattern="푸시.*알림|push.*notification|FCM|알림.*발송" ;;
+      payment)
+        spec_pattern="결제|payment|pay|billing|checkout|주문.*완료"
+        sdk_pattern="stripe|toss|portone|iamport|paypal|braintree" ;;
+      oauth)
+        spec_pattern="소셜.*로그인|social.*login|OAuth|카카오.*로그인|네이버.*로그인|구글.*로그인|SSO"
+        sdk_pattern="nextauth|passport|oauth|google-auth|kakao.*auth|naver.*login" ;;
+      email)
+        spec_pattern="이메일|email|메일.*발송|mail.*send|인증.*메일|verification.*email"
+        sdk_pattern="nodemailer|sendgrid|ses|mailgun|postmark|resend" ;;
+      sms)
+        spec_pattern="SMS|문자|인증.*번호|verification.*code.*sms"
+        sdk_pattern="twilio|sens|aligo|coolsms" ;;
+      storage)
+        spec_pattern="파일.*업로드|file.*upload|이미지.*저장|image.*storage|S3"
+        sdk_pattern="s3|cloudinary|uploadthing|multer.*s3" ;;
+      push)
+        spec_pattern="푸시.*알림|push.*notification|FCM|알림.*발송"
+        sdk_pattern="firebase.*messaging|fcm|onesignal|expo.*notification" ;;
     esac
 
     if grep -qiE "$spec_pattern" "$spec_file" 2>/dev/null; then
       total_services=$((total_services + 1))
-      local sdk_pattern="${service_keywords[$service]}"
-
       local found_sdk=false
       for d in src lib app server client pages components; do
         if [[ -d "$d" ]]; then
@@ -562,7 +566,9 @@ cmd_external_service_check() {
       '{"externalServiceCheck": {"timestamp": $ts, "result": $result, "totalServices": $total, "missingServices": $missing}}' | write_json_atomic "$VERIFICATION_FILE"
   fi
 
-  echo "=== EXTERNAL SERVICE CHECK: ${result^^} ==="
+  local result_uc
+  str_upper result_uc "$result"
+  echo "=== EXTERNAL SERVICE CHECK: ${result_uc} ==="
   if [[ "$result" == "fail" ]]; then
     return 1
   fi

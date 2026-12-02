@@ -7,6 +7,41 @@ auto-complete-loop의 릴리스 기록이다. 최신 버전이 위에 온다.
 날짜는 plugin.json에 그 버전이 처음 적힌 커밋의 날짜다.
 날짜가 없는 버전은 다음 버전과 한 커밋에 묶여 plugin.json에 따로 적힌 적이 없다.
 
+## 4.35.0 — 2026-12-02
+
+macOS 기본 환경에서 깨지던 곳을 고쳤다.
+macOS 기본 bash는 3.2이고 기본 명령에 `timeout`이 없다.
+실제 Mac에서는 돌려 보지 않았다. Windows의 bash 5에서 그 환경을 흉내 내 테스트했다.
+
+| 대상 | 변경 |
+|---|---|
+| `utils.sh` | `run_with_timeout`을 더했다. `timeout`, `gtimeout` 순으로 찾고 둘 다 없으면 bash로 시간을 잰다 |
+| `utils.sh` | `str_upper`를 더했다. bash 3.2에 없는 `${x^^}` 대신 쓴다 |
+| `build.sh` | Docker 빌드 검사가 `timeout` 대신 `run_with_timeout`을 쓴다 |
+| 게이트 다섯 개 | 결과를 대문자로 찍는 줄이 `str_upper`를 쓴다 |
+| `errors.sh` | 단계별 재시도 횟수를 연관 배열 대신 `case`로 고른다 |
+| `security.sh` | 외부 서비스 검사가 연관 배열 대신 `case`로 패턴을 고른다 |
+| `stop-hook.sh` | 빈 배열을 펼치는 다섯 곳을 bash 3.2에서도 오류가 나지 않는 꼴로 바꿨다 |
+| `bash-guards.sh` | 빈 배열을 펼치는 한 곳을 같은 꼴로 바꿨다 |
+| `shared-gate.sh` | bash 4 미만이면 Homebrew의 bash를 찾아 다시 실행한다. 없으면 전처럼 멈춘다 |
+| 기존 테스트 | `sed -i`를 macOS에서도 도는 꼴로 바꿨다. `timeout` 대신 `run_with_timeout`을 쓴다 |
+| `portability.bats` | 새 테스트. `timeout` 없는 PATH, bash 4 전용 문법, 빈 배열 펼침을 검사한다 |
+
+stop-hook은 `set -u` 아래에서 돈다. bash 3.2는 빈 배열을 펼치면 unbound variable 오류를 낸다.
+그러면 EXIT 트랩이 종료 코드 0을 1로 바꿀 수 있다. Claude Code는 종료 코드가 0이 아니면 훅의 JSON 출력을 읽지 않는다.
+그래서 훅이 막아야 할 종료를 막지 못할 수 있었다. 정적 검사로 찾았고 bash 3.2에서 재현하지는 않았다.
+
+`shared-gate.sh`는 bash 4 미만 검사를 그대로 둔다. bash 3.2로 끝까지 돌려 본 적이 없어서다.
+Finder에서 띄운 앱은 PATH에 Homebrew가 없다. 그래서 Homebrew의 두 설치 경로를 직접 본다.
+
+`timeout`이 있으면 전처럼 그것을 쓴다. GNU coreutils를 깐 Mac도 같다.
+bash로 잴 때는 감시 프로세스와 `sleep`을 하나씩 더 띄운다. 명령이 먼저 끝나면 둘 다 죽인다.
+Windows에서는 `sleep`이 KILL을 피해 제 시간까지 남는 경우를 보았다.
+그래서 `sleep`은 디스크립터를 닫아 띄운다. 남아도 호출한 쪽의 파이프를 쥐지 않는다.
+Mac에서 KILL이 `sleep`에 닿는지는 확인하지 못했다.
+시간을 넘기면 명령 프로세스에만 TERM을 보낸다. GNU `timeout`은 프로세스 그룹 전체에 보낸다.
+MINOR로 올린 이유는 macOS에서 게이트와 훅이 도는 방식이 바뀌어서다.
+
 ## 4.34.0 — 2026-12-02
 
 원인이 SQL이나 엔진 동작에 있는 버그는 Red부터 원격 테스트 DB에서 재현한다.

@@ -774,7 +774,9 @@ cmd_spec_completeness() {
         if (((.dod // {}) | objects | has($k)) // false) then .dod[$k] = {checked: true, evidence: $ev} else . end)'
   fi
 
-  echo "=== SPEC COMPLETENESS: ${result^^} ==="
+  local result_uc
+  str_upper result_uc "$result"
+  echo "=== SPEC COMPLETENESS: ${result_uc} ==="
 
   if [[ "$critical" -gt 0 ]]; then
     echo "BLOCKED: $critical CRITICAL issue(s) must be resolved before Phase 2."
@@ -1391,7 +1393,9 @@ cmd_definition_conflict() {
   else
     _dc_record_dod "definition-conflict SOFT PASS with WARN ($total_matches potential match(es) — manual review recorded under nonGoalsAudit)"
   fi
-  echo "=== DEFINITION CONFLICT: ${result^^} ==="
+  local result_uc
+  str_upper result_uc "$result"
+  echo "=== DEFINITION CONFLICT: ${result_uc} ==="
   return 0
 }
 

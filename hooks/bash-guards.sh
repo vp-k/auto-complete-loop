@@ -193,7 +193,8 @@ _acl_del() {
   case $- in *f*) p=($1) ;; *) set -f; p=($1); set +f ;; esac
   IFS=$o
   _AD=''
-  (( ${#p[@]} == 0 )) || printf -v _AD '%s' "${p[@]}"
+  # 빈 배열도 set -u 아래 bash 3.2에서 오류 없이 펼친다.
+  printf -v _AD '%s' ${p[@]+"${p[@]}"}
   return 0
 }
 

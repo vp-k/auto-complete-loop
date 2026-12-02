@@ -63,10 +63,11 @@ echo "ACCEPTANCE_RESULT: total=$total passed=$passed failed=$failed"
 | Node | `PORT=$PORT npm start` (개발 서버가 필요하면 `PORT=$PORT npm run dev`) |
 | Python | `PORT=$PORT python -m <package>` |
 | Make 기반 | `PORT=$PORT make run` |
-| 컨테이너 | `PORT=$PORT docker compose up -d` (종료는 `docker compose down`) |
 
+- 로컬 Docker로 앱이나 DB를 띄우지 않는다. 개발 PC 메모리를 많이 먹는다. `docker-compose.yml`이 있어도 위 진입점 중 하나를 쓴다.
+- DB가 필요하면 원격 테스트 DB를 쓴다. 규칙은 `shared-rules.md`의 "DB 통합 테스트" 절을 따른다.
 - 기동 후 **헬스체크 폴링**으로 준비를 기다리고, 종료는 `trap ... EXIT`로 보장한다 (하드코딩 sleep 최소화).
-- **구현 Phase의 의무**: 이 표준 진입점(`npm start` / `make run` / `python -m <pkg>` / `docker compose up`)이
+- **구현 Phase의 의무**: 이 표준 진입점(`npm start` / `make run` / `python -m <pkg>`)이
   **실제로 동작하도록 제공**해야 한다. 진입점이 없어 인수 테스트가 red인 것은 "테스트가 틀린 것"이 아니라
   **구현 미완**이다 — 동결 테스트를 고치지 말고 진입점을 만들어라. 스캐폴딩 단계에서 `package.json`의
   `scripts.start`(또는 Makefile `run` 타깃)를 **가장 먼저** 만든다.

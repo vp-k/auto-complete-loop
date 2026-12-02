@@ -30,33 +30,38 @@ if ! command -v jq &>/dev/null; then
   exit 0
 fi
 
-# 현재 단계 감지 (스키마별 분기)
-CURRENT_PHASE=$(jq -r '.currentPhase // empty' "$PROGRESS_FILE" 2>/dev/null || true)
-CURRENT_ROUND=$(jq -r '.currentRound // empty' "$PROGRESS_FILE" 2>/dev/null || true)
-STATUS=$(jq -r '.status // "unknown"' "$PROGRESS_FILE" 2>/dev/null || echo "unknown")
-NEXT_STEPS=$(jq -r '.handoff.nextSteps // "없음"' "$PROGRESS_FILE" 2>/dev/null || echo "없음")
-CURRENT_APPROACH=$(jq -r '.handoff.currentApproach // "없음"' "$PROGRESS_FILE" 2>/dev/null || echo "없음")
-WARNINGS=$(jq -r '.handoff.warnings // "없음"' "$PROGRESS_FILE" 2>/dev/null || echo "없음")
+# 진행 파일에서 요약 줄을 jq 한 번으로 뽑는다. 첫 줄은 runId이고 출력하지 않는다.
+# 예전에는 필드마다 jq를 따로 띄웠고 길이 상한도 없었다. 이 출력은 컴팩션 요약 지시문에
+# 들어가므로, 긴 handoff 필드가 그대로 실리면 요약이 보존해야 할 다른 내용을 밀어낸다.
+# 그래서 칸마다 글자 수 상한을 둔다. jq length는 코드포인트를 세므로 한글이 깨지지 않는다.
+_pc_out=$(jq -r --arg pf "$PROGRESS_FILE" '
+  def cap($n): if length > $n then .[0:$n] + " …(\(length - $n)자 생략)" else . end;
+  def txt: if . == null then "" elif type == "array" then map(tostring) | join("; ") else tostring end;
+  (if (.handoff | type) == "object" then .handoff else {} end) as $h
+  | (.runId // "" | tostring),
+    "=== PreCompact 컨텍스트 요약 ===",
+    "Progress: \($pf)",
+    ( (if (.currentPhase // "" | tostring) != "" then "Phase: \(.currentPhase)"
+       elif (.currentRound // "" | tostring) != "" then "Round: \(.currentRound)"
+       else "Active Step: \([.steps[]? | select(.status == "in_progress") | .label // .name] | first // "없음")" end)
+      + " | Status: \(.status // "unknown")" ),
+    "Next Steps: \($h.nextSteps | txt | if . == "" then "없음" else cap(1200) end)",
+    "Current Approach: \($h.currentApproach | txt | if . == "" then "없음" else cap(600) end)",
+    ( $h.warnings | txt | if . == "" or . == "null" or . == "없음" then empty else "Warnings: \(cap(600))" end )
+' "$PROGRESS_FILE" 2>/dev/null) || _pc_out=""
+# Windows의 jq는 줄 끝을 CRLF로 쓴다. 명령 치환은 마지막 줄의 CR만 지운다.
+# 첫 줄 runId에 CR이 남으면 결정 필터가 한 건도 맞추지 못한다.
+_pc_out=${_pc_out//$'\r'/}
 
-# 현재 진행 단계 표시 (스키마별)
-STAGE_INFO=""
-if [ -n "$CURRENT_PHASE" ]; then
-  STAGE_INFO="Phase: ${CURRENT_PHASE}"
-elif [ -n "$CURRENT_ROUND" ]; then
-  STAGE_INFO="Round: ${CURRENT_ROUND}"
+CUR_RUN_ID=""
+if [ -n "$_pc_out" ]; then
+  CUR_RUN_ID="${_pc_out%%$'\n'*}"
+  printf '%s\n' "${_pc_out#*$'\n'}"
 else
-  # steps 배열에서 현재 in_progress 단계 찾기
-  ACTIVE_STEP=$(jq -r '[.steps[]? | select(.status == "in_progress") | .label // .name] | first // "없음"' "$PROGRESS_FILE" 2>/dev/null || echo "없음")
-  STAGE_INFO="Active Step: ${ACTIVE_STEP}"
-fi
-
-echo "=== PreCompact 컨텍스트 요약 ==="
-echo "Progress: ${PROGRESS_FILE}"
-echo "${STAGE_INFO} | Status: ${STATUS}"
-echo "Next Steps: ${NEXT_STEPS}"
-echo "Current Approach: ${CURRENT_APPROACH}"
-if [ "$WARNINGS" != "없음" ] && [ "$WARNINGS" != "null" ] && [ -n "$WARNINGS" ]; then
-  echo "Warnings: ${WARNINGS}"
+  # 진행 파일이 손상돼 읽지 못해도 요약 머리와 위치는 남긴다.
+  echo "=== PreCompact 컨텍스트 요약 ==="
+  echo "Progress: ${PROGRESS_FILE}"
+  echo "Status: unknown (진행 파일을 읽지 못함)"
 fi
 
 # 최근 결정 5건 (.claude/acl-decisions.jsonl — record-decision이 유일한 기록 경로).
@@ -65,14 +70,14 @@ fi
 # 현재 실행(runId)의 결정만 — 이전 실행의 결정을 이번 실행의 전제로 요약에 심으면
 # 컴팩션 후 모델이 남의 결정을 자기 결정으로 이어받는다. runId가 없는 progress는 전체.
 DECISIONS_LOG=".claude/acl-decisions.jsonl"
-CUR_RUN_ID=$(jq -r '.runId // empty' "$PROGRESS_FILE" 2>/dev/null || true)
 if [ -f "$DECISIONS_LOG" ]; then
   # 뒤집힘 표시(v4.26.0)는 최근 5건으로 자르기 전에 전체 로그에서 만든다.
   # 옛 결정만 남고 뒤집은 결정이 잘려도 옛 결정에 표시가 붙어야 요약이 죽은 결정을 이어받지 않는다.
   RECENT_DECISIONS=$(jq -rn --arg run "${CUR_RUN_ID:-}" '[inputs] as $all
     | ($all | map(select(.supersedes != null) | {key: .supersedes, value: .id}) | from_entries) as $sup
     | $all | map(select($run == "" or (.runId // "") == $run)) | .[-5:] | .[]
-    | "  - \(.id)\(if $sup[.id // ""] then " [superseded by \($sup[.id // ""])]" else "" end)\(if .supersedes then " (supersedes \(.supersedes))" else "" end) [\(.scope)] \(.what) — \(.why)"' "$DECISIONS_LOG" 2>/dev/null || true)
+    | def cap($n): tostring | if length > $n then .[0:$n] + "…" else . end;
+      "  - \(.id)\(if $sup[.id // ""] then " [superseded by \($sup[.id // ""])]" else "" end)\(if .supersedes then " (supersedes \(.supersedes))" else "" end) [\(.scope)] \(.what | cap(120)) — \(.why | cap(120))"' "$DECISIONS_LOG" 2>/dev/null || true)
   if [ -n "$RECENT_DECISIONS" ]; then
     echo "Recent Decisions (최근 5건, 이 목록은 요약에 반드시 보존할 것):"
     echo "$RECENT_DECISIONS"
@@ -83,4 +88,6 @@ if [ -f "$DECISIONS_LOG" ]; then
   fi
 fi
 
-echo "=== 컴팩션 후 progress 파일과 .claude/acl-decisions.jsonl을 먼저 읽어 컨텍스트를 복구하세요 ==="
+# 컴팩션 뒤에는 SessionStart 훅이 복구 요약을 다시 넣는다. 진행 파일이나 결정 로그 전체를
+# 읽으라고 지시하지 않는다. 둘 다 실행이 길어지면 100KB를 넘어 컨텍스트를 곧바로 다시 채운다.
+echo "=== 컴팩션 후에는 세션 시작 복구 요약의 Next Steps부터 이어서 진행한다. 진행 파일 전체를 Read하지 않는다. 더 필요한 값은 jq로 키를 지정해 읽는다. 이전 결정은 bash \"${PLUGIN_ROOT}/scripts/shared-gate.sh\" record-decision --list --last 20으로 본다 ==="

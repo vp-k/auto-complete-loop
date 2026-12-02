@@ -48,6 +48,7 @@
 #   acceptance-unlock --approved-by-user --reason "<사유>" - 승인 하 동결 해제 토큰 발급 (SPEC/인수 테스트 편집 허용)
 #   acceptance-freeze [--approved-by-user] [--reason <r>] [--approved-by <who>]
 #                                                       - tests/acceptance/ 해시 동결 (구현 시작 후 재동결은 사용자 승인 필수, unlock 토큰 소비)
+#   feature-spec-freeze --file docs/features/<f>.md     - 기능 문서 해시를 manifest.featureSpecs에 동결 (planningMode=feature, 구현 전)
 #   acceptance-gate                                     - 동결 무결성 검증 + run.sh 실행 (HARD_FAIL, 디렉토리 없으면 skip)
 #   layer-coverage                                      - projectScope 대비 레이어 아티팩트 검증 (HARD_FAIL, scope 없으면 skip)
 #   code-review-findings [--round-kind fix|verify|rerecord] - progress의 open CRITICAL/HIGH 리뷰 finding 계수 + 리뷰 라운드 계수 (HARD_FAIL; 신고 kind는 소스 지문으로 교차검증 — 지문이 바뀌었으면 fix로 계상)
@@ -60,7 +61,7 @@
 #   test-quality                                        - 테스트 assertion 비율/skip 비율/US 커버리지 (SOFT gate)
 #   page-render-check [--port N] [--strict]             - 프론트엔드 페이지 렌더링 검증 (빈 페이지/console.error/404 탐지)
 #   functional-flow                                     - 프로젝트 유형별 smoke 스크립트 실행 (api/frontend/fullstack/library)
-#   recover                                            - 복구/재개 정보 자동 출력 (handoff + next steps)
+#   recover                                            - 복구/재개 정보 자동 출력 (handoff + next steps, 긴 칸은 자르고 결정은 최근 5건)
 #   handoff-update --next-steps <s> [--phase <p>] ...  - Handoff 필드 일괄 갱신 (--iteration 생략 시 ralph frontmatter)
 #   record-decision --what <s> --why <s> [...]         - 결정 1건 기록 (why 필수, append-only 로그)
 #   record-decision ... --supersedes D-NNNN            - 이전 결정을 뒤집는 결정 (옛 결정에 표시, 중복 뒤집기 거부)
@@ -137,6 +138,7 @@ main() {
     live-testing-gate) cmd_live_testing_gate "$@" ;;
     acceptance-unlock) cmd_acceptance_unlock "$@" ;;
     acceptance-freeze) cmd_acceptance_freeze "$@" ;;
+    feature-spec-freeze) cmd_feature_spec_freeze "$@" ;;
     acceptance-gate)   cmd_acceptance_gate "$@" ;;
     layer-coverage)    cmd_layer_coverage "$@" ;;
     code-review-findings) cmd_code_review_findings "$@" ;;
@@ -236,6 +238,9 @@ main() {
       echo "                                               Re-freeze after implementation started requires --approved-by-user"
       echo "                                               Consumes an outstanding acceptance-unlock token; records reason/approvedBy"
       echo "                                               in manifest.refreezeHistory"
+      echo "  feature-spec-freeze --file docs/features/<f>.md"
+      echo "                                             - Freeze one feature doc hash into manifest.featureSpecs (before coding it)"
+      echo "                                               Refuses: no manifest, >250 lines, uncommitted changes elsewhere, changed after freeze"
       echo "  acceptance-gate                              - Verify freeze integrity + run tests/acceptance/run.sh (HARD_FAIL)"
       echo "                                               Runner contract: exit 0 + 'ACCEPTANCE_RESULT: total=N passed=N failed=N'"
       echo "                                               Retries the runner once on failure; a 2nd-run green records flaky=true+firstRun"
@@ -247,9 +252,9 @@ main() {
       echo "                                               result: pass|warn|fail|skip. 'layerCoverage' rejected (layer-coverage gate only)."
       echo "                                               Only sanctioned write path for soft dimensions — direct edits to .claude-verification.json are blocked by the guard."
       echo "  add-dod-key <key>                          - Add DoD key dynamically (idempotent)"
-      echo "  recover                                     - Show recovery info (handoff + next steps)"
+      echo "  recover                                     - Show recovery info (handoff + next steps; long text capped, last 5 decisions)"
       echo "  handoff-update --next-steps <s> [--phase <p>] [--completed <c>] [--warnings <w>] [--iteration <n>]"
-      echo "                                             - Update handoff fields atomically"
+      echo "                                             - Update handoff fields atomically (prints a 3-line summary)"
       echo "                                               --iteration omitted → ralph-loop frontmatter iteration (what stop-hook checks)"
       echo "  record-decision --what '<what>' --why '<why>' [--alternatives '<alt>']..."
       echo "                  [--reversible yes|no] [--scope interview|planning|implementation|review|escalation|other]"

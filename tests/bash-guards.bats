@@ -181,7 +181,7 @@ teardown_ctx() { cd /; rm -rf "$CTX_DIR"; }
   [ "$(run_observe 'cat big.log | tail -20')" = "PASS" ]
   [ "$(run_observe 'cat big.md | grep -n US-001')" = "PASS" ]
   [ "$(run_observe 'cat big.log | head -5')" = "PASS" ]
-  [ ! -f .claude/acl-events.jsonl ] || ! grep -q 'context.read.large' .claude/acl-events.jsonl
+  [ ! -f .claude/acl-events.jsonl ] || [ "$(grep -c 'context.read.large' .claude/acl-events.jsonl)" -eq 0 ]
   teardown_ctx
 }
 
@@ -216,7 +216,7 @@ teardown_ctx() { cd /; rm -rf "$CTX_DIR"; }
   [ "$(run_observe 'bash ${CLAUDE_PLUGIN_ROOT}/scripts/shared-gate.sh quality-gate')" = "PASS" ]
   [ "$(run_observe 'npm test 2>&1 | tail -30')" = "PASS" ]
   [ "$(run_observe 'bats tests/ > out.log 2>&1')" = "PASS" ]
-  [ ! -f .claude/acl-events.jsonl ] || ! grep -q 'context.run.uncapped' .claude/acl-events.jsonl
+  [ ! -f .claude/acl-events.jsonl ] || [ "$(grep -c 'context.run.uncapped' .claude/acl-events.jsonl)" -eq 0 ]
   teardown_ctx
 }
 
@@ -251,7 +251,7 @@ teardown_ctx() { cd /; rm -rf "$CTX_DIR"; }
 @test "ctx-observe: runner name inside a quoted string (commit message) → PASS [review M3]" {
   setup_ctx
   [ "$(run_observe 'git commit -m "fix: npm test 실패 수정"')" = "PASS" ]
-  [ ! -f .claude/acl-events.jsonl ] || ! grep -q 'context.run.uncapped' .claude/acl-events.jsonl
+  [ ! -f .claude/acl-events.jsonl ] || [ "$(grep -c 'context.run.uncapped' .claude/acl-events.jsonl)" -eq 0 ]
   teardown_ctx
 }
 

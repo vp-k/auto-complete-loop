@@ -116,6 +116,29 @@ migrate_schema_v6() {
   echo "OK: $file migrated to schemaVersion 6"
 }
 
+# 위 v2~v7을 차례로 적용하는 단일 진입점.
+# 개별 함수는 저마다 schemaVersion을 jq로 다시 읽어서, 최신 파일에서도 jq를 6번 띄운다.
+# 버전과 full-auto 여부를 한 번에 읽고, 최신이거나 full-auto가 아니면 바로 끝낸다.
+# 개별 함수가 하는 일은 그대로다 (오래된 파일만 개별 함수로 내려간다).
+migrate_schema_all() {
+  local file="$1" _info _ver _fa
+  [[ -f "$file" ]] || return 0
+  _info=$(jq -r '[(.schemaVersion // 1),
+                  (if .steps then ([.steps[].name] | any(. == "phase_0")) else false end)]
+                 | map(tostring) | join(" ")' "$file" 2>/dev/null) || return 0
+  _ver="${_info%% *}"
+  _fa="${_info##* }"
+  [[ "$_ver" =~ ^[0-9]+$ ]] || _ver=1
+  (( _ver >= 7 )) && return 0
+  [[ "$_fa" == "true" ]] || return 0
+  migrate_schema_v2 "$file"
+  migrate_schema_v3 "$file"
+  migrate_schema_v4 "$file"
+  migrate_schema_v5 "$file"
+  migrate_schema_v6 "$file"
+  migrate_schema_v7 "$file"
+}
+
 migrate_schema_v7() {
   local file="$1"
   [[ -f "$file" ]] || return 0

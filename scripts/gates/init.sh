@@ -78,6 +78,7 @@ cmd_init() {
   "project": $safe_project,
   "userRequirement": $safe_requirement,
   "status": "in_progress",
+  "planningMode": "feature",
   "runId": "$run_id",
   "currentPhase": "phase_0",
   "gateHistory": [],
@@ -428,8 +429,10 @@ started_at: "$now"
 ---
 
 이전 작업을 이어서 진행합니다.
-\`$progress_file\`을 읽고 상태를 확인하세요.
-특히 \`handoff\` 필드를 먼저 읽어 이전 iteration의 맥락을 복구하세요.
+\`$progress_file\`은 통째로 Read하지 마세요. 결정과 오류 이력이 쌓이면 100KB를 넘습니다.
+상태와 직전 iteration의 맥락은 키를 지정해 읽으세요.
+  jq '{status, currentPhase, handoff: (.handoff // {} | del(.keyDecisions))}' $progress_file
+  jq '[(.steps // [])[], (.documents // [])[] | {name, status}]' $progress_file
 
 1. completed 단계는 건너뛰세요
 2. in_progress 단계가 있으면 해당 단계부터 재개

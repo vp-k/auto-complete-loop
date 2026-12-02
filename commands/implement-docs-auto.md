@@ -570,7 +570,7 @@ L3 예산 소진 시 record-error가 자동 판정 (in_progress 문서 1개 + �
 **재개 방법 (정상 중단):**
 
 - `claude -c` 또는 `claude -r`로 세션 재개
-- `.claude-progress.json` 파일 읽어서 마지막 작업 지점부터 계속
+- 세션 시작 복구 요약의 Next Steps부터 계속. 진행 파일은 통째로 읽지 않고 `jq '.handoff | del(.keyDecisions)' .claude-progress.json`처럼 키를 지정해 읽는다
 
 ### 프로세스 완전 종료 후 복구
 

@@ -405,6 +405,76 @@ cmd_acceptance_freeze() {
     echo "[acceptance-freeze] WARNING: no SPEC file found (SPEC.md/docs/SPEC.md/docs/api-spec.md/spec.md) — specFile=null (SPEC 해시 대조 비활성)"
   fi
 
+  # 4.5. 기능 문서 동결(feature-spec-freeze)은 재동결에서도 남긴다.
+  # 바뀐 기능 문서의 해시는 승인 재동결이나 unlock 토큰을 소비하는 재동결에서만 다시 잰다.
+  # 기획 단계의 무승인 재동결이 바뀐 해시를 받아들이면, 문서를 고친 뒤 재동결해 변경을 묻을 수 있다.
+  # 그때는 예전 해시를 그대로 두어 acceptance-gate가 막게 한다.
+  local fspecs_json="{}" _fs_rehash="false"
+  if [[ "$approved_by_user" == "true" ]] || [[ "$unlock_present" == "true" ]]; then
+    _fs_rehash="true"
+  fi
+  if [[ -f "$ACCEPTANCE_MANIFEST" ]]; then
+    local _fs_keys _fs_k _fs_h _fs_tsv=""
+    _fs_keys=$(jq -r '.featureSpecs // {} | keys[]' "$ACCEPTANCE_MANIFEST" 2>/dev/null || true)
+    while IFS= read -r _fs_k; do
+      _fs_k=${_fs_k//$'\r'/}
+      [[ -n "$_fs_k" ]] || continue
+      if [[ ! -f "$_fs_k" ]]; then
+        # 승인 없이 빼 주면 문서를 지우고 재동결한 뒤 새 내용으로 다시 동결할 수 있다.
+        # 무승인이면 항목과 예전 해시를 남겨 acceptance-gate가 없는 문서로 막게 한다.
+        if [[ "$_fs_rehash" == "true" ]]; then
+          echo "[acceptance-freeze] WARNING: 동결된 기능 문서 '$_fs_k'가 없어 항목에서 뺀다"
+          continue
+        fi
+        _fs_tsv+="${_fs_k}"$'\t'"missing"$'\n'
+        continue
+      fi
+      _fs_h=$(_acc_hash_file "$hash_algo" "$_fs_k") || {
+        _af_fail "feature spec hashing failed with $hash_algo ($_fs_k)"
+        return 1
+      }
+      _fs_tsv+="${_fs_k}"$'\t'"${_fs_h}"$'\n'
+    done <<< "$_fs_keys"
+    if [[ -n "$_fs_tsv" ]]; then
+      local _fs_out _fs_stale
+      # jq가 실패하면 동결 항목이 통째로 빠지므로 재동결을 멈춘다.
+      _fs_out=$(jq -c --arg tsv "$_fs_tsv" --arg at "$(timestamp)" \
+        --argjson rehash "$(_af_bool "$_fs_rehash")" '
+        (.featureSpecs // {}) as $old
+        | [ $tsv | split("\n")[] | select(length > 0) | split("\t") | {k: .[0], h: .[1]} ] as $cur
+        | { specs: ($cur | map({ (.k): (
+                      if ($old[.k].hash // "") == .h then $old[.k]
+                      elif $rehash then ($old[.k] // {}) + {hash: .h, refrozenAt: $at}
+                      else $old[.k] end) }) | add // {}),
+            stale: [ $cur[] | select(($old[.k].hash // "") != .h and ($rehash | not)) | .k ] }' \
+        "$ACCEPTANCE_MANIFEST") || {
+        _af_fail "feature spec carry-over failed (featureSpecs를 읽지 못함)"
+        return 1
+      }
+      fspecs_json=$(jq -c '.specs' <<< "$_fs_out")
+      _fs_stale=$(jq -r '.stale[]' <<< "$_fs_out" | tr -d '\r')
+      echo "[acceptance-freeze] feature specs kept: $(jq 'length' <<< "$fspecs_json" | tr -d '\r')"
+      if [[ -n "$_fs_stale" ]]; then
+        echo "[acceptance-freeze] WARNING: 승인 없는 재동결이라 바뀌거나 사라진 기능 문서의 예전 해시를 남긴다:"
+        printf '%s\n' "$_fs_stale" | sed 's/^/    - /'
+        echo "  acceptance-gate가 이 문서를 막는다. 바꿔야 하면 acceptance-unlock 절차를 밟는다."
+      fi
+    fi
+  fi
+
+  # 4.6. 기획 방식(planningMode)을 manifest에 남긴다. 진행 파일의 값은 모델이 고칠 수 있다.
+  # acceptance-gate는 이 값을 먼저 본다. 한 번 남긴 값은 재동결해도 바꾸지 않는다.
+  local plan_mode=""
+  if [[ -f "$ACCEPTANCE_MANIFEST" ]]; then
+    plan_mode=$(jq -r '.planningMode // ""' "$ACCEPTANCE_MANIFEST" 2>/dev/null || true)
+    plan_mode=${plan_mode//$'\r'/}
+  fi
+  if [[ -z "$plan_mode" ]] && [[ -n "$_af_pf" ]] && [[ -f "$_af_pf" ]]; then
+    plan_mode=$(jq -r '.planningMode // ""' "$_af_pf" 2>/dev/null || true)
+    plan_mode=${plan_mode//$'\r'/}
+  fi
+  [[ "$plan_mode" == "feature" || "$plan_mode" == "docs" ]] || plan_mode=""
+
   # 5. manifest 기록
   jq -n \
     --arg at "$(timestamp)" \
@@ -413,7 +483,11 @@ cmd_acceptance_freeze() {
     --argjson files "$files_json" \
     --argjson spec "$spec_json" \
     --argjson hist "$history_json" \
-    '{frozenAt:$at, gitHead:(if $gh == "" then null else $gh end), hashAlgo:$algo, files:$files, specFile:$spec, refreezeHistory:$hist}' \
+    --argjson fspecs "$fspecs_json" \
+    --arg pm "$plan_mode" \
+    '{frozenAt:$at, gitHead:(if $gh == "" then null else $gh end), hashAlgo:$algo, files:$files, specFile:$spec, refreezeHistory:$hist}
+     + (if $pm != "" then {planningMode:$pm} else {} end)
+     + (if ($fspecs | length) > 0 then {featureSpecs:$fspecs} else {} end)' \
     > "$ACCEPTANCE_MANIFEST"
 
   # 토큰 소비: 재동결이 성공했으므로 '열린 문'을 닫는다. 이 삭제가 없으면
@@ -428,6 +502,114 @@ cmd_acceptance_freeze() {
   append_gate_history "acceptance-freeze" "pass" "{\"files\":$file_count}"
   echo "[acceptance-freeze] Frozen $file_count file(s) into $ACCEPTANCE_MANIFEST"
   echo "=== ACCEPTANCE FREEZE: PASS ==="
+  return 0
+}
+
+# ─── feature-spec-freeze: 기능 문서 동결 (v4.31.0, planningMode=feature) ───
+# 기능 단위 기획에서는 기능 문서를 Phase 2에서 그 기능을 구현하기 직전에 쓴다.
+# 구현 전에 해시를 manifest.featureSpecs에 남겨, 구현에 맞춰 문서를 고치지 못하게 한다.
+# 고치려면 SPEC과 같은 승인 절차(acceptance-unlock → 수정 → acceptance-freeze --approved-by-user)를 쓴다.
+FEATURE_SPEC_DIR="docs/features"
+FEATURE_SPEC_MAX_LINES=250
+
+cmd_feature_spec_freeze() {
+  echo "=== Feature Spec Freeze ==="
+  require_jq
+
+  local file=""
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --file) file="${2:-}"; shift; shift || true ;;
+      --file=*) file="${1#--file=}"; shift ;;
+      *) shift ;;
+    esac
+  done
+
+  _fsf_fail() {
+    echo "[feature-spec-freeze] FAIL: $1"
+    append_gate_history "feature-spec-freeze" "fail" "$(jq -cn --arg r "$1" '{reason:$r}')"
+    echo "=== FEATURE SPEC FREEZE: FAIL ==="
+    return 1
+  }
+
+  file=${file//\\//}
+  while [[ "$file" == ./* ]]; do file=${file#./}; done
+  if [[ -z "$file" ]]; then
+    _fsf_fail "--file <${FEATURE_SPEC_DIR}/<기능>.md> 가 필요하다"; return 1
+  fi
+  if [[ "$file" != "$FEATURE_SPEC_DIR"/*.md ]] || [[ "$file" == *..* ]]; then
+    _fsf_fail "기능 문서는 프로젝트 루트 기준 ${FEATURE_SPEC_DIR}/*.md 경로로 준다 (받은 값: $file)"; return 1
+  fi
+  if [[ ! -f "$file" ]]; then
+    _fsf_fail "$file 이 없다. 기능 문서를 먼저 쓴다"; return 1
+  fi
+  if [[ ! -f "$ACCEPTANCE_MANIFEST" ]] \
+     || [[ "$(jq 'has("hashAlgo") and has("files")' "$ACCEPTANCE_MANIFEST" 2>/dev/null | tr -d '\r')" != "true" ]]; then
+    _fsf_fail "인수 테스트가 동결되지 않았다. 기획 단계의 acceptance-freeze가 먼저다"; return 1
+  fi
+
+  local n_lines
+  n_lines=$(awk 'END { print NR }' "$file" 2>/dev/null | tr -d '\r')
+  [[ "$n_lines" =~ ^[0-9]+$ ]] || n_lines=0
+  if [[ "$n_lines" -gt "$FEATURE_SPEC_MAX_LINES" ]]; then
+    _fsf_fail "$file 이 ${n_lines}줄이다. 상한은 ${FEATURE_SPEC_MAX_LINES}줄이다. 기능을 나누거나 SPEC에 있는 내용을 다시 쓰지 않는다"
+    return 1
+  fi
+
+  local manifest_algo algo new_hash old_hash
+  manifest_algo=$(jq -r '.hashAlgo // "sha256sum"' "$ACCEPTANCE_MANIFEST" 2>/dev/null | tr -d '\r')
+  algo=$(_acc_resolve_algo "$manifest_algo") || { _fsf_fail "hash tool '$manifest_algo' unavailable"; return 1; }
+  new_hash=$(_acc_hash_file "$algo" "$file") || { _fsf_fail "hashing failed ($file)"; return 1; }
+  old_hash=$(jq -r --arg k "$file" '.featureSpecs[$k].hash // ""' "$ACCEPTANCE_MANIFEST" 2>/dev/null | tr -d '\r')
+
+  if [[ -n "$old_hash" ]]; then
+    if [[ "$old_hash" == "$new_hash" ]]; then
+      echo "[feature-spec-freeze] already frozen, unchanged: $file"
+      echo "=== FEATURE SPEC FREEZE: PASS ==="
+      return 0
+    fi
+    echo "[feature-spec-freeze] REFUSED: $file 은 이미 동결됐고 내용이 바뀌었다."
+    echo "  되돌리거나, 사용자 승인 후 acceptance-unlock --approved-by-user --reason ... 로 열고"
+    echo "  수정한 뒤 acceptance-freeze --approved-by-user 로 재동결한다 (기능 문서 해시도 다시 계산된다)."
+    append_gate_history "feature-spec-freeze" "fail" "$(jq -cn --arg f "$file" '{reason:"changed after freeze",file:$f}')"
+    echo "=== FEATURE SPEC FREEZE: REFUSED ==="
+    return 1
+  fi
+
+  # 구현 전에 동결한다. 대상 문서, 워크플로우 상태(.claude*), manifest 밖에 커밋 안 된 변경이 있으면 거부한다.
+  if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    local dirty="" line path
+    while IFS= read -r line; do
+      line=${line//$'\r'/}
+      [[ -n "$line" ]] || continue
+      path=${line:3}
+      [[ "$path" == *" -> "* ]] && path=${path##* -> }
+      path=${path#\"}; path=${path%\"}
+      case "$path" in
+        "$file"|.claude*|"$ACCEPTANCE_MANIFEST") continue ;;
+      esac
+      dirty+="    - $path"$'\n'
+    done < <(git status --porcelain --untracked-files=all 2>/dev/null)
+    if [[ -n "$dirty" ]]; then
+      _fsf_fail "기능 문서 밖에 커밋 안 된 변경이 있다. 기능 문서는 구현 전에 동결한다. 먼저 커밋하거나 되돌린다:"$'\n'"$(printf '%s' "$dirty" | head -10)"
+      return 1
+    fi
+  fi
+
+  local git_head
+  git_head=$(_acc_git_head)
+  local tmp="$ACCEPTANCE_MANIFEST.tmp.$$"
+  jq --arg k "$file" --arg h "$new_hash" --arg at "$(timestamp)" --arg gh "$git_head" \
+    '.featureSpecs = ((.featureSpecs // {}) + {($k): {hash:$h, frozenAt:$at, gitHead:(if $gh == "" then null else $gh end)}})' \
+    "$ACCEPTANCE_MANIFEST" > "$tmp" && mv "$tmp" "$ACCEPTANCE_MANIFEST" || {
+      rm -f "$tmp"
+      _fsf_fail "manifest 기록 실패"; return 1
+    }
+
+  append_gate_history "feature-spec-freeze" "pass" "$(jq -cn --arg f "$file" --argjson n "$n_lines" '{file:$f,lines:$n}')"
+  log_event "acceptance.feature_spec_frozen" "$(jq -cn --arg f "$file" --argjson n "$n_lines" '{file:$f,lines:$n}' 2>/dev/null || echo '{}')" || true
+  echo "[feature-spec-freeze] Frozen $file (${n_lines} lines)"
+  echo "=== FEATURE SPEC FREEZE: PASS ==="
   return 0
 }
 
@@ -571,6 +753,60 @@ cmd_acceptance_gate() {
     echo "[acceptance-gate] SPEC integrity OK ($spec_frozen_path)"
   else
     echo "[acceptance-gate] NOTE: manifest has no frozen SPEC (pre-4.8 freeze) — SPEC 대조 skip"
+  fi
+
+  # 3.6. 기능 문서 대조 (v4.31.0). featureSpecs가 없는 manifest(기존 실행)는 건너뛴다.
+  local fs_lines fs_k fs_h fs_bad=()
+  fs_lines=$(jq -r '.featureSpecs // {} | to_entries[] | "\(.key)\t\(.value.hash // "")"' "$ACCEPTANCE_MANIFEST" 2>/dev/null || true)
+  while IFS=$'\t' read -r fs_k fs_h; do
+    fs_k=${fs_k//$'\r'/}; fs_h=${fs_h//$'\r'/}
+    [[ -n "$fs_k" ]] || continue
+    if [[ ! -f "$fs_k" ]] || [[ "$(_acc_hash_file "$algo" "$fs_k" 2>/dev/null || true)" != "$fs_h" ]]; then
+      fs_bad+=("$fs_k")
+    fi
+  done <<< "$fs_lines"
+  if [[ ${#fs_bad[@]} -gt 0 ]]; then
+    local fs_bad_json
+    fs_bad_json=$(printf '%s\n' "${fs_bad[@]}" | jq -R . | jq -sc .)
+    echo "[acceptance-gate] FAIL: frozen feature spec(s) modified or missing after feature-spec-freeze:"
+    printf '    - %s\n' "${fs_bad[@]}"
+    echo "  Remedy: 동결 시점 내용으로 되돌리거나, 사용자 승인 후 acceptance-unlock --approved-by-user --reason ... 로 열고"
+    echo "          수정한 뒤 acceptance-freeze --approved-by-user 로 재동결하세요 (기능 문서 해시도 다시 계산된다)."
+    _ag_record "fail" 0 0 0 "feature spec modified after freeze" "$fs_bad_json"
+    append_gate_history "acceptance-gate" "fail" "$(jq -cn --argjson t "$fs_bad_json" '{reason:"feature spec tampered",featureSpecs:$t}')"
+    echo "=== ACCEPTANCE GATE: FAIL ==="
+    return 1
+  fi
+  [[ -n "$fs_lines" ]] && echo "[acceptance-gate] Feature spec integrity OK ($(printf '%s\n' "$fs_lines" | grep -c .) file(s))"
+
+  # feature 모드에서는 완료된 기능마다 구현 전에 동결한 기능 문서가 있어야 한다.
+  # manifest와 진행 파일 중 하나라도 feature면 검사한다. 어느 한쪽 값만 바꿔서는 검사가 꺼지지 않는다.
+  local _ag_pf="${PROGRESS_FILE:-}"
+  if [[ -z "$_ag_pf" ]] || [[ ! -f "$_ag_pf" ]]; then
+    _ag_pf=$(detect_progress_file 2>/dev/null || true)
+  fi
+  if [[ -n "$_ag_pf" ]] && [[ -f "$_ag_pf" ]]; then
+    local fs_missing
+    fs_missing=$(jq -r --slurpfile m "$ACCEPTANCE_MANIFEST" '
+      if ($m[0].planningMode == "feature") or (.planningMode == "feature") then
+        (($m[0].featureSpecs // {}) | keys) as $frozen
+        | .phases.phase_2.documents // [] | .[]
+        | select(.status == "completed" and ((.name // "") | test("features/")))
+        | (.name | if startswith("docs/") then . else "docs/" + . end)
+        | select(. as $f | $frozen | index($f) | not)
+      else empty end' "$_ag_pf" 2>/dev/null || true)
+    fs_missing=${fs_missing//$'\r'/}
+    if [[ -n "$fs_missing" ]]; then
+      local fs_missing_json
+      fs_missing_json=$(printf '%s\n' "$fs_missing" | jq -R . | jq -sc 'map(select(length > 0))')
+      echo "[acceptance-gate] FAIL: feature mode — completed feature(s) without a frozen feature spec:"
+      printf '%s\n' "$fs_missing" | sed 's/^/    - /'
+      echo "  Remedy: 기능 문서를 쓰고 shared-gate.sh feature-spec-freeze --file <문서> 로 동결하세요."
+      _ag_record "fail" 0 0 0 "feature spec not frozen for completed feature" "$fs_missing_json"
+      append_gate_history "acceptance-gate" "fail" "$(jq -cn --argjson t "$fs_missing_json" '{reason:"feature spec not frozen",featureSpecs:$t}')"
+      echo "=== ACCEPTANCE GATE: FAIL ==="
+      return 1
+    fi
   fi
 
   # 4. 러너 실행 — 1회 자동 재시도 (v4.18.0)

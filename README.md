@@ -1,6 +1,6 @@
 # Auto Complete Loop
 
-**v4.30.0**
+**v4.31.0**
 
 AI coding completion framework. Built-in Ralph Loop + DoD/SPEC/TDD/Fresh Context Verification to ensure AI finishes the job — with frozen acceptance tests, fail-closed quality gates, a lesson memory loop that turns failures into next-run conditions, spec provenance contracts, an append-only decision log where every decision must carry a reason, and stuck-pattern detection (oscillation / diminishing returns).
 
@@ -278,6 +278,14 @@ append-only log so that never happens silently.
 - **Comes back**: `pre-compact` injects the last 5 decisions into the compaction summary (the "why"
   is the first thing context compression drops and the most expensive to reconstruct);
   `session-start` adds one observational line; `status` shows the 3 most recent.
+- **Bounded recovery (v4.31.0)**: the session-start injection stays under 9,500 characters.
+  Claude Code moves hook context over 10,000 characters to a file and shows a 2,000-character preview.
+  Free text is cut by character, so Korean is never split mid-glyph. The report rules are kept whole.
+  `recover` shows the last 5 of `handoff.keyDecisions` and the total count.
+  Large text reaches `jq` on stdin, not as an argument. On Windows a command line over about 32 KB
+  failed with "Argument list too long", and the hook then injected nothing.
+  Recovery text points at `record-decision --list --last 20` and at keyed `jq` reads.
+  It no longer tells the model to read the whole progress file. `handoff-update` prints three short lines.
 - **Reversals link back** (v4.26.0): `record-decision --supersedes D-NNNN` records a decision that
   reverses an earlier one. The script rejects an unknown id, a `kind=none` record, and a decision that
   is already superseded (the error names the decision that is current now). `--list`, the pre-compact
@@ -318,6 +326,19 @@ whose log and diff stop changing is replaced. Re-review rounds check each prior 
 the fix, contract drift with other docs, and new Critical/High anywhere in the doc. Step 1-6 compares the
 columns and keys of every table that appears in more than one doc, and checks that every foreign key
 points at a primary or unique key; `doc-consistency` does not look at columns.
+
+### Feature-Unit Planning (v4.31.0)
+
+New `/full-auto` runs set `planningMode: "feature"`. Phase 1 writes the PRD, the frozen acceptance tests,
+a short SPEC and the shared docs, and fixes only the feature list and its order. Each feature doc is
+written in Phase 2 right before that feature is built, committed, and frozen with
+`feature-spec-freeze --file docs/features/<feature>.md` (250-line cap, clean tree required).
+protect-files-guard blocks edits to a frozen feature doc, and `acceptance-gate` fails when a frozen doc
+changed or a completed feature has no frozen doc. The mode is copied into the acceptance manifest at
+freeze time, and the gate checks feature docs when either the manifest or the progress file says
+`feature`. An unapproved re-freeze keeps the old entries of changed or deleted feature docs. Doc review in this mode reports Critical/High only and stops after 2 rounds.
+Runs without `planningMode`, `--start-phase 2+` on a fresh run, and standalone commands keep the
+whole-docs flow. This flow has not yet been timed on a real project.
 
 ### Fail-Closed Hardening (v4.22.0)
 

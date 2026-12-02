@@ -173,8 +173,10 @@ EOF
   _run_hook
   [[ "$output" == *"Promise verified"* ]]
   grep -q "Decisions: JWT 채택" .claude/acl-learnings.local.md
-  ! grep -q "Warnings:" .claude/acl-learnings.local.md
-  ! grep -q "Scope reductions:" .claude/acl-learnings.local.md
+  run grep -q "Warnings:" .claude/acl-learnings.local.md
+  [ "$status" -ne 0 ]
+  run grep -q "Scope reductions:" .claude/acl-learnings.local.md
+  [ "$status" -ne 0 ]
 }
 
 # ─── M3: plan-docs-full 완료 조건이 실제 스키마를 가리킨다 ───
@@ -183,7 +185,8 @@ EOF
   local f="$SCRIPT_DIR/../commands/plan-docs-full.md"
   grep -q '최상위 `documents` 배열' "$f"
   # 검사되지 않는 구조(phases.phase_0/phase_1의 step 상태)를 완료 조건으로 요구하지 않는다
-  ! grep -q '`phases.phase_0`.*`steps`.*completed' "$f"
+  run grep -q '`phases.phase_0`.*`steps`.*completed' "$f"
+  [ "$status" -ne 0 ]
 }
 
 # ─── M12: session-start ACL_RUN_ID는 최신 progress에서 ───

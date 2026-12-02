@@ -643,6 +643,8 @@ overview.md에 다음 섹션이 **반드시** 포함되어야 합니다:
 
 **README.md** 생성: 문서 목록 + 빌드/실행 가이드 뼈대.
 
+> 기능 단위 기획(progress의 `planningMode`가 `feature`, full-auto 새 실행의 기본값)에서는 README 문서 목록의 기능 문서를 `features/<기능>.md`로 적는다. 기능 문서는 Phase 1에서 쓰지 않는다. Phase 2에서 그 기능을 구현하기 직전에 쓴다.
+
 ---
 
 ### Step 0-9.5: 프로젝트 규모 2차 재판정 (최종)
@@ -710,6 +712,7 @@ jq '.phases.phase_0.outputs.claudeMdCreated = true' ...
    - `implementationOrder`: 기획 문서의 구현 순서 배열 (의존성 기반). 예: `["auth.md", "user-profile.md", "dashboard.md"]`
    - 순서 결정 기준: 데이터 모델 의존성 (DB → API → UI), 인증 우선, 공통 모듈 우선
    - 빈 배열이면 Phase 2에서 문서 목록 순서대로 구현
+   - 기능 단위 기획이면 이름을 `features/<기능>.md`로 적는다. 예: `["features/auth.md", "features/dashboard.md"]`. 이 목록과 순서가 Phase 1에서 고정하는 전부다
 2. DoD 업데이트:
    ```bash
    jq '.dod.pm_approved.checked = true | .dod.pm_approved.evidence = "사용자 승인 완료"

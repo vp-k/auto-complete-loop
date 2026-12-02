@@ -178,7 +178,19 @@ EOF
   [[ "$output" != *"Promise detected but verification failed"* ]]
   reason=$(printf '%s' "$output" | jq -rs 'map(select(type == "object" and has("reason")))[-1].reason' 2>/dev/null || echo "")
   [[ "$reason" == *"직전 iteration(2) 마감 누락"* ]]
-  [[ "$reason" == *"record-decision"* ]]
+  # v4.31.0: 결정 기록은 매 iteration 독촉하지 않는다. 완주 시점 검사만 남는다.
+  [[ "$reason" != *"record-decision"* ]]
+}
+
+@test "stop-hook: handoff가 갱신됐으면 결정이 없어도 리마인더가 붙지 않는다" {
+  _fixture 2 true
+  jq '.handoff.lastIteration = 2 | .assumptionReview = {"status":"none","count":0}' "$PROG" > t && mv t "$PROG"
+  cat > transcript.jsonl <<'EOF'
+{"role":"assistant","message":{"content":[{"type":"text","text":"아직 작업 중입니다."}]}}
+EOF
+  _run_hook
+  reason=$(printf '%s' "$output" | jq -rs 'map(select(type == "object" and has("reason")))[-1].reason' 2>/dev/null || echo "")
+  [[ "$reason" != *"마감 누락"* ]]
 }
 
 @test "stop-hook: 마감이 끝난 iteration이면 리마인더가 붙지 않는다" {

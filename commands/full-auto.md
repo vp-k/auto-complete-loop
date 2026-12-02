@@ -64,6 +64,12 @@ bash ${CLAUDE_PLUGIN_ROOT}/scripts/shared-gate.sh init --template {INIT_TEMPLATE
 
 **단일 소스 원칙**: 규칙은 각 스킬 파일과 공유 규칙 파일에만 존재. 이 파일은 오케스트레이션만 담당.
 
+**기능 단위 기획 (v4.31.0)**: `init`이 새 실행의 progress에 `planningMode: "feature"`를 넣는다.
+이때 Phase 1은 SPEC과 동결 인수 테스트, 공유 문서만 쓴다. 기능 문서는 Phase 2에서 기능마다 쓰고 동결한 뒤 구현한다.
+`--start-phase 2` 이상으로 새로 시작하거나 `planningMode`가 없는 기존 progress는 기존 방식(`docs`)으로 돈다.
+Phase 2 목록에 기능 문서가 있는 진행 중 실행은 `--start-phase 2`로 재개해도 `feature`를 유지한다.
+상세는 doc-planning Step 1-1과 implementation Step 2-2.4에 있다.
+
 ## 5-Phase 워크플로우
 
 ```

@@ -39,6 +39,8 @@ DoD의 단일 출처는 **progress 파일의 `dod` 체크리스트**입니다 (`
 - 파일 하나만 돌리는 명령의 예: `npx vitest run <파일>`, `npx jest <파일>`, `pytest <파일>`, `go test ./<패키지> -run <이름>`, `flutter test <파일>`.
 - `quality-gate`가 실패하면 실패한 파일만 다시 돌려 고친다. 모두 통과하면 `quality-gate`를 한 번 더 돌린다.
 - 원격 DB나 외부 서비스를 쓰는 통합 테스트도 같다. 바꾼 부분의 통합 테스트만 돌린다.
+- 원격 DB 통합 테스트는 Red와 Green마다 돌리지 않는다. 기능이나 문서 하나를 닫을 때 한 번 돌린다.
+- 실제 엔진을 띄우는 로컬 컨테이너 하네스(testcontainers 등)가 이미 있으면 Red와 Green은 그 하네스로 돌린다. 하네스가 없으면 새로 들이지 않는다.
 
 ## Self-check (완료 선언 전 필수)
 1. 원래 요구사항 다시 읽기
@@ -259,7 +261,8 @@ progress 파일의 `handoff` 필드를 반드시 업데이트합니다:
    Edit/Write·Bash 경유 직접 쓰기는 훅이 차단한다. 이유 검사를 우회한 줄은 기록이 아니다).
    ADR·provenance 마커·`docs/CLARIFICATIONS.md`·`severityAdjustments`는 각자의 목적(구조 설명·출처 표시·질문 추적·심각도 근거)
    그대로 유지하되, **결정이 발생한 사실 자체는 반드시 이 로그에도 미러링**한다(`--source`로 원 채널 표시).
-4. **iteration당 최소 1건.** 결정이 없었다면 없었다는 사실을 남긴다(`--none --why "<왜 없었는지>"`).
+4. **실제로 내린 결정만 기록한다 (v4.31.0).** 결정이 없는 iteration은 기록하지 않는다.
+   완주를 선언하는 iteration에만 1건이 필요하다. 그때 결정이 없었으면 `--none --why "<왜 없었는지>"`를 남긴다.
 5. **뒤집은 결정은 옛 결정에 잇는다 (v4.26.0).** 로그는 고쳐 쓰지 않는다. 대신 새 결정에 `--supersedes D-NNNN`을 붙인다.
    `--why`에는 옛 결정의 전제 중 무엇이 틀렸는지를 쓴다. 이미 뒤집힌 결정을 다시 지정하면 거부되고, 최신 결정을 알려준다.
    `--list`와 PreCompact 요약에 `[superseded by D-xxxx]` 표시가 붙어, 다음 iteration이 죽은 결정을 이어받지 않는다.
@@ -274,7 +277,7 @@ bash ${CLAUDE_PLUGIN_ROOT}/scripts/shared-gate.sh record-decision \
   --alternatives "서버 세션 쿠키(수평 확장 시 스토어 필요)" \
   --reversible no --scope planning --source adr
 
-# 이번 iteration에 결정이 없었음
+# 완주 iteration에 결정이 없었음
 bash ${CLAUDE_PLUGIN_ROOT}/scripts/shared-gate.sh record-decision --none \
   --why "문서 오탈자 수정만 수행했고 설계·구현 선택지가 발생하지 않았다"
 
@@ -313,6 +316,7 @@ bash ${CLAUDE_PLUGIN_ROOT}/scripts/shared-gate.sh record-decision --list --all
 
 stop-hook이 완주 선언 시 **이번 iteration의 결정 기록이 0건이면 차단**한다
 (progress에 `decisionLog.enabled`가 있는 워크플로우 — `init`으로 만든 모든 템플릿이 해당).
+완주가 아닌 iteration에는 결정 기록을 독촉하지 않는다. handoff 미갱신만 다음 프롬프트에 알린다 (v4.31.0).
 
 **실행 격리(runId)**: 검사는 iteration뿐 아니라 **현재 실행의 runId**로도 필터링한다. 이전 실행이
 남긴 `.claude/acl-decisions.jsonl`의 옛 기록이 다음 실행의 검사를 대신 통과시키는 일이 없다

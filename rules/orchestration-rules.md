@@ -126,7 +126,7 @@ bash ${CLAUDE_PLUGIN_ROOT}/scripts/shared-gate.sh run-capped -- 'npm test 2>&1'
 bash ${CLAUDE_PLUGIN_ROOT}/scripts/shared-gate.sh recover --progress-file {PROGRESS_FILE}
 ```
 스크립트가 자동으로 현재 Phase, handoff 정보, 미완료 DoD, 다음 행동을 출력합니다.
-출력된 `Next Steps`를 따라 재개합니다.
+출력된 `Next Steps`를 따라 재개합니다. 결정은 최근 5건만 보입니다. 이전 결정은 `record-decision --list --last 20`으로 봅니다. 진행 파일은 통째로 Read하지 않습니다.
 (커맨드별 Phase 3 특화 처리는 오케스트레이터 참조)
 
 **파일이 없는 경우 (신규):**
@@ -146,8 +146,9 @@ bash ${CLAUDE_PLUGIN_ROOT}/scripts/shared-gate.sh handoff-update \
   --approach ""
 ```
 
-**필수 옵션**: `--next-steps` (최소 이것만 있어도 동작)
+**필수 옵션**: `--next-steps` (최소 이것만 있어도 동작). 다음 단계는 한 줄로 쓴다.
 **선택 옵션**: `--phase`, `--completed`, `--iteration`, `--warnings`, `--approach`
+`--completed`는 생략해도 된다. 생략하면 직전 handoff 이후의 커밋 제목으로 채운다 (v4.31.0). 한 일을 다시 요약해 쓰지 않는다.
 `--iteration`은 **생략**한다 — Ralph frontmatter의 현재 iteration이 자동으로 들어가고, 그 값이 stop-hook이 검사하는 값과 같은 출처다.
 
 > `handoff-update --decision`은 하위호환으로 남아 있으며 `keyDecisions`에 **append**한다(치환 아님).
@@ -165,10 +166,9 @@ bash ${CLAUDE_PLUGIN_ROOT}/scripts/shared-gate.sh record-decision \
 ```
 
 **Iteration 종료 체크리스트:**
-1. `handoff-update --next-steps "..."` 실행 (stop-hook이 `handoff.lastIteration`을 검사 — `--iteration` 생략 시 frontmatter 값 자동)
-2. **결정 기록 확인** — 이번 iteration의 결정을 `record-decision`으로 남겼는가?
-   없었다면 `record-decision --none --why "<왜 없었는지>"` (stop-hook이 iteration당 최소 1건을 요구)
-3. `record-decision --list --iteration N`으로 기록 확인
+1. `handoff-update --next-steps "<다음 단계 한 줄>"` 실행 (stop-hook이 `handoff.lastIteration`을 검사 — `--iteration` 생략 시 frontmatter 값 자동)
+2. 이번 iteration에 실제로 내린 결정이 있을 때만 `record-decision`으로 남긴다. 결정이 없는 iteration은 기록하지 않는다 (v4.31.0).
+3. 완주를 선언하는 iteration에는 결정 기록이 1건 있어야 한다. 없으면 `record-decision --none --why "<왜 없었는지>"`를 남긴다. stop-hook이 완주 시점에 이것을 검사한다.
 
 ## 컨텍스트 관리 (Prompt Too Long 방지)
 
@@ -176,7 +176,7 @@ bash ${CLAUDE_PLUGIN_ROOT}/scripts/shared-gate.sh record-decision \
 
 | 조건 | 트리거 |
 |------|--------|
-| stop-hook 리마인더 "컨텍스트 사용률 N% ≥ 임계" 수신 | 현재 논리 단위 마무리 → `handoff-update` + `record-decision` → 응답 끝에 사용자 `/compact` 권고 (모델은 `/compact`를 직접 실행할 수 없다. 컴팩션은 Claude Code가 자동 수행하며, 리마인더의 목적은 그 전에 마감을 끝내는 것) |
+| stop-hook 리마인더 "컨텍스트 사용률 N% ≥ 임계" 수신 | 현재 논리 단위 마무리 → `handoff-update` (실제 결정이 있으면 `record-decision`) → 응답 끝에 사용자 `/compact` 권고 (모델은 `/compact`를 직접 실행할 수 없다. 컴팩션은 Claude Code가 자동 수행하며, 리마인더의 목적은 그 전에 마감을 끝내는 것) |
 | 문서 완료 후 | 직전 iteration에 사용률 리마인더가 있었으면 다음 문서 시작 전 `/compact` 권고. 리마인더가 없었으면 그대로 진행 (턴 수 기준 컴팩션은 v4.24.0에서 폐지) |
 
 **사용률 계측 (v4.24.0)**: stop-hook이 매 iteration 트랜스크립트의 `usage`(input + cache_read + cache_creation)를 창 크기로 나눠 사용률을 계산하고 `.claude/acl-events.jsonl`에 `context.usage` 이벤트로 남긴다. 창 크기는 statusline 브리지 실측값 > `ACL_CONTEXT_WINDOW` > 200000(기본) 순으로 정한다. 임계는 `ACL_COMPACT_THRESHOLD_PCT`(기본 60). 브리지가 없으면 1M 세션도 200K로 계산되어 일찍 울린다 — 이는 의도된 fail-safe이며, 리마인더 본문의 `statusline-setup --apply` 안내로 해소한다.
@@ -192,7 +192,7 @@ bash ${CLAUDE_PLUGIN_ROOT}/scripts/shared-gate.sh record-decision \
 > 공통 강제 규칙(1~7)은 shared-rules.md 참조
 
 8. **자체 탐색**: codex 호출 규약은 shared-rules.md "외부 AI 자체 탐색 (codex 호출 시)" 참조
-9. **handoff + 결정 기록 필수**: 매 iteration 종료 시 handoff 필드 업데이트(`--iteration`은 생략 — frontmatter 자동) + 이번 iteration의 결정을 `record-decision`으로 기록(결정이 없으면 `--none --why`). 둘 다 stop-hook이 완주 시점에 fail-closed로 검사한다.
+9. **handoff 필수, 결정은 실제로 내렸을 때만**: 매 iteration 종료 시 handoff를 갱신한다(`--iteration`은 생략 — frontmatter 자동). 결정은 실제로 내린 것만 `record-decision`으로 남긴다. 완주 iteration에 결정이 없으면 `--none --why`를 남긴다. 둘 다 stop-hook이 완주 시점에 fail-closed로 검사한다.
 10. **스크립트 우선**: 구조적/기계적 검사는 `shared-gate.sh`로 먼저 실행
 
 ## 포기 방지 규칙 (강제)

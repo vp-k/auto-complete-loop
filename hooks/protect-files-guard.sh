@@ -140,6 +140,33 @@ if [[ "$FILE_PATH" == *"/tests/acceptance/"* ]] || [[ "$FILE_PATH" == "tests/acc
   # 아래 기존 가드(기획 문서/CLAUDE.md)는 계속 적용된다 (회귀 방지).
 fi
 
+# --- Guard 2.5: 동결된 기능 문서 보호 (v4.31.0) ---
+# feature-spec-freeze가 manifest.featureSpecs에 남긴 기능 문서는 Phase와 무관하게 막는다.
+# 경로에 features가 있을 때만 jq를 띄운다. 경로 구분자와 대소문자 차이는 무시한다.
+# 비교 전에 빈 칸과 . 칸을 지우고 .. 칸은 앞 칸과 함께 지운다.
+# 그러지 않으면 docs/./features/x.md 같은 같은 파일의 다른 표기가 가드를 지나간다.
+if [[ "$FILE_PATH" == *[Ff][Ee][Aa][Tt][Uu][Rr][Ee][Ss]* ]] && [[ -f "tests/acceptance/.manifest.json" ]]; then
+  _FS_HIT=$(jq -r --arg p "${FILE_PATH//\\//}" '
+    def canon: split("/")
+      | reduce .[] as $s ([]; if $s == "" or $s == "." then .
+                               elif $s == ".." then (if length > 0 then .[:-1] else . end)
+                               else . + [$s] end)
+      | join("/");
+    ($p | ascii_downcase | canon) as $lp
+    | (.featureSpecs // {}) | keys[]
+    | select((ascii_downcase | canon) as $lk | $lp == $lk or ($lp | endswith("/" + $lk)))' \
+    "tests/acceptance/.manifest.json" 2>/dev/null | head -n 1)
+  _FS_HIT=${_FS_HIT//$'\r'/}
+  if [[ -n "$_FS_HIT" ]]; then
+    if [[ "$UNLOCK_ACTIVE" == "true" ]]; then
+      jq -n --arg m "UNLOCK 중: 동결된 기능 문서(${_FS_HIT}) 편집이 사용자 승인으로 한시 허용되었습니다 (사유: ${UNLOCK_REASON:-미기록}). 수정을 마치면 'shared-gate.sh acceptance-freeze --approved-by-user'로 재동결하세요. 기능 문서 해시도 그때 다시 계산됩니다." '{"systemMessage": $m}'
+      exit 0
+    fi
+    jq -n --arg f "$_FS_HIT" '{"decision": "block", "reason": ("기능 문서 \($f) 는 구현 전에 동결됐다 (feature-spec-freeze). 구현에 맞춰 문서를 고치지 않는다. 기능 범위를 바꿔야 하면 (1) 사용자 승인(AskUserQuestion) → (2) shared-gate.sh acceptance-unlock --approved-by-user --reason \"<사유>\" → (3) 수정 → (4) shared-gate.sh acceptance-freeze --approved-by-user 로 재동결하라.")}'
+    exit 0
+  fi
+fi
+
 # --- Guard 3 & 4: Phase 기반 보호 대상 판별 ---
 
 PROTECTION_TYPE=""

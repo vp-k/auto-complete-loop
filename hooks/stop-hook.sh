@@ -99,11 +99,27 @@ archive_or_remove() {
 # 순환 방지: 동일한 "다음 실행 조건"이 이미 있으면 skip. 실패해도 hook 동작에 영향 없음.
 LEARNINGS_FILE=".claude/acl-learnings.local.md"
 append_lesson() {
-  local _source="$1" _situation="$2" _failure="$3" _next="$4"
-  # 개행 평탄화 + 길이 제한 (한 줄 명령형 유지)
-  _situation=$(printf '%s' "$_situation" | tr '\r\n' '  ' 2>/dev/null || true); _situation="${_situation:0:500}"
-  _failure=$(printf '%s' "$_failure" | tr '\r\n' '  ' 2>/dev/null || true); _failure="${_failure:0:500}"
-  _next=$(printf '%s' "$_next" | tr '\r\n' '  ' 2>/dev/null || true); _next="${_next:0:500}"
+  local _source="$1" _situation="$2" _failure="$3" _next="$4" _flat=""
+  # 개행 평탄화 + 길이 제한 (한 줄 명령형 유지).
+  # 자르기는 jq가 글자 단위로 한다. bash ${v:0:N}은 C 로캘에서 바이트를 세어 한글을 글자
+  # 중간에서 끊고, 상한의 3분의 1 남짓만 남겨 결정 목록의 최근 항목을 잘라 냈다.
+  # 세 칸은 NUL로 이어 표준 입력으로 넘긴다. 인자로 넘기면 긴 경고문이 길이 한도에 걸린다.
+  # 칸이 정확히 셋이 아니면 jq가 실패하게 한다. NUL을 다르게 다루는 jq 판이 칸을 합치면
+  # 마지막 칸이 비어 교훈이 조용히 빠지므로, 그때는 아래 bash 경로로 넘어간다.
+  if command -v jq &>/dev/null; then
+    _flat=$(printf '%s\0%s\0%s' "$_situation" "$_failure" "$_next" \
+      | jq -Rrs 'split("\u0000") | if length != 3 then error("fields") else .[] end
+          | gsub("[\r\n]"; " ") | if length > 500 then .[0:500] + "…" else . end' 2>/dev/null) || _flat=""
+    # Windows의 jq는 줄 끝을 CRLF로 쓴다. 칸 안의 CR은 위에서 지웠으므로 남은 CR은 줄 끝뿐이다.
+    _flat=${_flat//$'\r'/}
+  fi
+  if [[ -n "$_flat" ]]; then
+    { IFS= read -r _situation; IFS= read -r _failure; IFS= read -r _next; } <<< "$_flat" || true
+  else
+    _situation=$(printf '%s' "$_situation" | tr '\r\n' '  ' 2>/dev/null || true); _situation="${_situation:0:500}"
+    _failure=$(printf '%s' "$_failure" | tr '\r\n' '  ' 2>/dev/null || true); _failure="${_failure:0:500}"
+    _next=$(printf '%s' "$_next" | tr '\r\n' '  ' 2>/dev/null || true); _next="${_next:0:500}"
+  fi
   [[ -n "$_next" ]] || return 0
   # 순환 방지: 동일 "다음 실행 조건"이 이미 기록되어 있으면 중복 append 금지
   if [[ -f "$LEARNINGS_FILE" ]] && grep -qF -- "- 다음 실행 조건: ${_next}" "$LEARNINGS_FILE" 2>/dev/null; then
@@ -154,13 +170,25 @@ if [[ ! -f "$RALPH_STATE_FILE" ]]; then
         # 1회째: 경고 + 플래그 파일 생성
         mkdir -p .claude
         touch "$_confirm_file"
-        _phase=$(jq -r '.currentPhase // "unknown"' "$_pf" 2>/dev/null || echo "unknown")
-        _next=$(jq -r '.handoff.nextSteps | if type=="array" then .[0] // "check progress file" else . // "check progress file" end' "$_pf" 2>/dev/null || echo "check progress file")
-        jq -n --arg pf "$_pf" --arg st "$_status" --arg ph "$_phase" --arg nx "$_next" '{
-          "decision": "block",
-          "reason": ("WARNING: 진행 중인 작업이 있습니다 (" + $pf + ", phase=" + $ph + ", status=" + $st + "). 다음 단계: " + $nx + "\n\n작업을 계속하려면 progress 파일을 읽고 이어서 진행하세요. 정말 종료하려면 다시 종료를 시도하세요."),
-          "systemMessage": ("Incomplete workflow detected: " + $pf + " (status=" + $st + ")")
-        }'
+        # nextSteps는 진행 파일에서 jq가 직접 읽는다. 셸 변수로 꺼내 --arg로 넘기면
+        # 긴 nextSteps가 인자 길이 한도(Windows 약 32KB)에 걸려 block JSON이 나가지 않는다.
+        # 그러면 경고 없이 종료가 허용된다. 경고문에는 앞 1,500자만 싣는다.
+        jq --arg pf "$_pf" --arg st "$_status" '
+          (.currentPhase // "unknown" | tostring) as $ph
+          | (.handoff.nextSteps
+             | (if type == "array" then .[0] else . end)
+             | (if . == null or . == "" then "check progress file" else tostring end)
+             | (if length > 1500 then .[0:1500] + " …(\(length - 1500)자 생략)" else . end)) as $nx
+          | {
+              "decision": "block",
+              "reason": ("WARNING: 진행 중인 작업이 있습니다 (" + $pf + ", phase=" + $ph + ", status=" + $st + "). 다음 단계: " + $nx + "\n\n작업을 계속하려면 위 다음 단계부터 이어서 진행하세요. 정말 종료하려면 다시 종료를 시도하세요."),
+              "systemMessage": ("Incomplete workflow detected: " + $pf + " (status=" + $st + ")")
+            }' "$_pf" 2>/dev/null \
+        || jq -n --arg pf "$_pf" --arg st "$_status" '{
+              "decision": "block",
+              "reason": ("WARNING: 진행 중인 작업이 있습니다 (" + $pf + ", status=" + $st + "). 진행 파일의 handoff.nextSteps부터 이어서 진행하세요. 정말 종료하려면 다시 종료를 시도하세요."),
+              "systemMessage": ("Incomplete workflow detected: " + $pf + " (status=" + $st + ")")
+            }'
         exit 0
       fi
     fi
@@ -679,8 +707,12 @@ if [[ "$COMPLETION_PROMISE" != "null" ]] && [[ -n "$COMPLETION_PROMISE" ]]; then
           # handoff 유무로 게이팅하지 않는다 — 범위 축소는 handoff 밖(phases.phase_2)에 있다.
           _has_extractable=$(jq 'has("handoff") or has("phases") or has("scopeReductions")' "$pf" 2>/dev/null || echo "false")
           if [[ "$_has_extractable" == "true" ]]; then
+            # 최근 5건만, 건마다 80자까지 싣는다. 이 교훈은 다음 세션 시작마다 주입된다.
+            # 결정 전문은 진행 파일과 acl-decisions.jsonl에 그대로 남는다.
             _key_decisions=$(jq -r '
-              [.handoff.keyDecisions // [] | .[]? ] | if length > 0 then join("; ") else empty end
+              [.handoff.keyDecisions // [] | .[]? | tostring
+               | if length > 80 then .[0:80] + "…" else . end]
+              | .[-5:] | if length > 0 then join("; ") else empty end
             ' "$pf" 2>/dev/null || true)
             # 범위 축소는 handoff가 아니라 phases.phase_2.scopeReductions(또는 최상위)에 있고,
             # 항목은 문자열이 아니라 {feature, original, reduced, reason, ticket} 객체다.
@@ -888,30 +920,41 @@ NEXT_ITERATION=$((ITERATION + 1))
 # 프롬프트 텍스트 추출 (두 번째 --- 이후)
 PROMPT_TEXT=$(awk '/^---$/{i++; next} i>=2' "$RALPH_STATE_FILE")
 
+# 4.31.0 전의 init은 진행 파일을 통째로 읽으라는 두 줄을 루프 파일에 썼다.
+# 그 프롬프트가 반복마다 그대로 다시 들어가, 결정이 쌓인 100KB 넘는 파일을 매번 읽게 했다.
+# 루프 파일은 stop-hook 전용 상태라 고치지 않는다. 다시 넣을 때만 새 안내로 바꾼다.
+# 새 안내는 scripts/gates/init.sh 의 루프 템플릿과 같은 문장이다.
+_legacy_read2='특히 `handoff` 필드를 먼저 읽어 이전 iteration의 맥락을 복구하세요.'
+if [[ -n "$PROGRESS_FILE_FROM_FRONTMATTER" && "$PROMPT_TEXT" == *"$_legacy_read2"* ]]; then
+  _pf_q=$PROGRESS_FILE_FROM_FRONTMATTER
+  _legacy_read="\`${_pf_q}\`을 읽고 상태를 확인하세요."$'\n'"${_legacy_read2}"
+  _keyed_read="\`${_pf_q}\`은 통째로 Read하지 마세요. 결정과 오류 이력이 쌓이면 100KB를 넘습니다."$'\n'
+  _keyed_read+="상태와 직전 iteration의 맥락은 키를 지정해 읽으세요."$'\n'
+  _keyed_read+="  jq '{status, currentPhase, handoff: (.handoff // {} | del(.keyDecisions))}' ${_pf_q}"$'\n'
+  _keyed_read+="  jq '[(.steps // [])[], (.documents // [])[] | {name, status}]' ${_pf_q}"
+  PROMPT_TEXT=${PROMPT_TEXT/"$_legacy_read"/"$_keyed_read"}
+fi
+
 # ─── iteration 종료 리마인더 (v4.20.0, 비차단) ───
-# 방금 끝난 iteration의 handoff 갱신·결정 기록이 비어 있으면 다음 프롬프트에 안내를 덧붙인다.
+# 방금 끝난 iteration의 handoff가 갱신되지 않았으면 다음 프롬프트에 안내를 덧붙인다.
 # 완주 시점에는 위 검증 블록이 fail-closed로 차단하므로, 여기서는 조기 안내만 한다
 # (여기서 차단하면 루프가 진행되지 않아 무한 block이 된다).
+# v4.31.0: 결정 기록은 매 iteration 독촉하지 않는다. 실제로 내린 결정만 기록하고,
+# 완주 iteration의 결정 기록은 위 검증 블록이 본다. 매 stop마다 결정 로그 전체를 읽던 jq도 함께 뺐다.
 _reminder_pf=""
 if [[ -n "${PROGRESS_FILE_FROM_FRONTMATTER:-}" ]] && [[ -f "$PROGRESS_FILE_FROM_FRONTMATTER" ]]; then
   _reminder_pf="$PROGRESS_FILE_FROM_FRONTMATTER"
 fi
+# 모델에게 보이는 명령에는 실제 경로를 쓴다. 모델의 Bash 도구에는 CLAUDE_PLUGIN_ROOT가 없다.
+# 문자 그대로 ${CLAUDE_PLUGIN_ROOT}를 넘기면 명령이 /scripts/shared-gate.sh를 찾다가 실패한다.
+_SG_PATH="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")/.." 2>/dev/null && pwd)/scripts/shared-gate.sh"
 if [[ -n "$_reminder_pf" ]]; then
   _rm_enabled=$(jq -r '.decisionLog.enabled // false' "$_reminder_pf" 2>/dev/null || echo "false")
   if [[ "$_rm_enabled" == "true" ]]; then
     _rm_notes=""
     _rm_last=$(jq -r '.handoff.lastIteration // "null"' "$_reminder_pf" 2>/dev/null || echo "null")
     if [[ "$_rm_last" != "$ITERATION" ]]; then
-      _rm_notes="${_rm_notes}"$'\n'"- handoff 미갱신: bash \${CLAUDE_PLUGIN_ROOT}/scripts/shared-gate.sh handoff-update --progress-file ${_reminder_pf} --next-steps \"<다음 단계>\""
-    fi
-    _rm_dec=0
-    _rm_run=$(jq -r '.runId // empty' "$_reminder_pf" 2>/dev/null || echo "")
-    if [[ -f ".claude/acl-decisions.jsonl" ]]; then
-      _rm_dec=$(jq -s --argjson it "$ITERATION" --arg run "$_rm_run" '[.[] | select(.iteration == $it and (.kind == "decision" or .kind == "none")) | select($run == "" or (.runId // "") == $run)] | length' .claude/acl-decisions.jsonl 2>/dev/null || echo 0)
-    fi
-    [[ "$_rm_dec" =~ ^[0-9]+$ ]] || _rm_dec=0
-    if [[ "$_rm_dec" -eq 0 ]]; then
-      _rm_notes="${_rm_notes}"$'\n'"- iteration ${ITERATION} 결정 미기록: bash \${CLAUDE_PLUGIN_ROOT}/scripts/shared-gate.sh record-decision --what \"<결정>\" --why \"<이유>\" (결정이 없었다면 --none --why \"<이유>\")"
+      _rm_notes="${_rm_notes}"$'\n'"- handoff 미갱신: bash \"${_SG_PATH}\" handoff-update --progress-file ${_reminder_pf} --next-steps \"<다음 단계 한 줄>\" (--completed를 생략하면 커밋 제목으로 채운다)"
     fi
     if [[ -n "$_rm_notes" ]]; then
       PROMPT_TEXT="${PROMPT_TEXT}"$'\n\n'"⚠️ 직전 iteration(${ITERATION}) 마감 누락 — 완주 검증에서 차단되는 항목이다. 지금 처리하라:${_rm_notes}"
@@ -925,10 +968,10 @@ fi
 if [[ "$CONTEXT_USED_TOKENS" -gt 0 ]] && [[ "$CONTEXT_PCT" -ge "$CONTEXT_THRESHOLD" ]]; then
   _ctx_note="📉 컨텍스트 사용률 ${CONTEXT_PCT}% (임계 ${CONTEXT_THRESHOLD}%, 사용 ${CONTEXT_USED_TOKENS} / 창 ${CONTEXT_WINDOW}, 창 출처: ${CONTEXT_WINDOW_SOURCE}). 자동 컴팩션이 임박했다. 모델은 /compact 를 직접 실행할 수 없으므로 컴팩션 전에 마감을 끝내라:"
   _ctx_note="${_ctx_note}"$'\n'"- 지금 진행 중인 논리 단위(문서 1개·US 1개·게이트 1회)만 마무리하고, 새 대규모 단계를 시작하지 말 것"
-  _ctx_note="${_ctx_note}"$'\n'"- handoff-update --next-steps \"<다음 단계>\" 와 record-decision 을 지금 실행할 것 (PreCompact 훅은 progress 파일을 읽어 요약을 만든다)"
+  _ctx_note="${_ctx_note}"$'\n'"- handoff-update --next-steps \"<다음 단계>\" 를 지금 실행할 것. 실제로 내린 결정이 있으면 record-decision 도 (PreCompact 훅은 progress 파일을 읽어 요약을 만든다)"
   _ctx_note="${_ctx_note}"$'\n'"- 응답 끝에 사용자에게 /compact 실행을 권고하는 한 줄을 남길 것"
   if [[ "$CONTEXT_WINDOW_SOURCE" == "default" ]]; then
-    _ctx_note="${_ctx_note}"$'\n'"- (창 크기 미측정 — 200K 로 가정했다. 1M 모델이면 statusline 브리지를 켜라: bash \${CLAUDE_PLUGIN_ROOT}/scripts/shared-gate.sh statusline-setup --apply)"
+    _ctx_note="${_ctx_note}"$'\n'"- (창 크기 미측정 — 200K 로 가정했다. 1M 모델이면 statusline 브리지를 켜라: bash \"${_SG_PATH}\" statusline-setup --apply)"
   fi
   PROMPT_TEXT="${PROMPT_TEXT}"$'\n\n'"${_ctx_note}"
 fi
@@ -937,11 +980,15 @@ fi
 # fail-open 방지 (M1): set -euo pipefail 하에서 mktemp/sed/mv 중 하나라도 실패하면
 # 스크립트가 중단되어 block이 emit되지 않고 Stop이 허용(검증 미완료인데 완료)된다.
 # 실패해도 반드시 block-continue JSON을 emit하고 exit 0 하도록 가드한다.
+# 루프 프롬프트는 표준 입력으로 넘긴다. --arg로 넘기면 140KB 안팎의 프롬프트가
+# 인자 길이 한도(Windows 약 32KB, Linux 단일 인자 128KB)에 걸려 jq가 실행되지 못한다.
+# 그러면 block JSON이 나가지 않아 Stop이 허용되고 루프가 말없이 끝난다.
+# systemMessage는 고정 문구와 짧은 값으로만 만들어 --arg로 넘겨도 된다.
+_emit_block() {
+  printf '%s' "$PROMPT_TEXT" | jq -Rs --arg msg "$1" '{"decision": "block", "reason": ., "systemMessage": $msg}'
+}
 _emit_continue_and_exit() {
-  jq -n \
-    --arg prompt "$PROMPT_TEXT" \
-    --arg msg "Auto Complete Loop: iteration 파일 업데이트 실패 — 검증 미완료이므로 루프를 계속합니다 (Stop 차단)." \
-    '{"decision": "block", "reason": $prompt, "systemMessage": $msg}'
+  _emit_block "Auto Complete Loop: iteration 파일 업데이트 실패 — 검증 미완료이므로 루프를 계속합니다 (Stop 차단)."
   exit 0
 }
 # 대상과 같은 디렉토리에 temp 생성 (크로스-볼륨 mv 비원자성도 방지)
@@ -961,11 +1008,4 @@ fi
 # 지시하는 셈이 되어 최종 락 우회를 유발한다 (실전 검증에서 실측된 사고).
 SYSTEM_MSG="${SYSTEM_MSG} | (사용자 안내) 루프 강제 종료: .claude/ralph-loop.local.md 삭제"
 
-jq -n \
-  --arg prompt "$PROMPT_TEXT" \
-  --arg msg "$SYSTEM_MSG" \
-  '{
-    "decision": "block",
-    "reason": $prompt,
-    "systemMessage": $msg
-  }'
+_emit_block "$SYSTEM_MSG"

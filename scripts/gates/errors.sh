@@ -30,6 +30,21 @@ _append_escalation_lesson() {
 
 # ─── record-error: 에러 반복 판별 + errorHistory 업데이트 ───
 
+# 오류 메시지와 조치 설명의 글자 수 상한.
+# 아래에서 메시지는 jq 인자로 두 번, 조치는 한 번 넘어간다. Git Bash가 네이티브 jq를 띄울 때
+# 명령줄은 UTF-8 바이트로 약 32KB에서 끊긴다. 한글 2만 자 메시지에서 jq가 "Argument list too long"으로
+# 뜨지 못했고, errorHistory가 그대로라 같은 오류가 반복돼도 카운터가 오르지 않았다.
+# 1500자면 한글 세 칸을 합쳐도 14KB 남짓이다. 원인을 가리기에는 앞부분이면 충분하다.
+ERR_TEXT_CAP=1500
+
+# 긴 자유 텍스트를 글자 단위로 자른다. 표준 입력으로 넘겨 인자 길이 한도를 피한다.
+# jq length와 슬라이스는 코드포인트를 세므로 한글이 글자 중간에서 끊기지 않는다.
+_err_cap_text() {
+  printf '%s' "$1" | jq -Rrs --argjson n "$ERR_TEXT_CAP" \
+    'if length > $n then .[0:$n] + " …(\(length - $n)자 생략)" else . end' 2>/dev/null \
+    || printf '%s' "${1:0:$ERR_TEXT_CAP}"
+}
+
 cmd_record_error() {
   local err_file="" err_type="" err_msg="" err_level="" err_action="" err_result="" reset_count=false
 
@@ -57,6 +72,14 @@ cmd_record_error() {
   if [[ -n "$err_level" ]]; then
     echo "L0 L1 L2 L3 L4 L5" | grep -qw "$err_level" || die "Invalid level: $err_level. Valid: L0 L1 L2 L3 L4 L5"
   fi
+
+  # 짧은 텍스트는 jq를 띄우지 않는다. ${#v}는 로캘에 따라 바이트나 글자를 세는데 어느 쪽이든 글자 수 이상이다.
+  if (( ${#err_msg} > ERR_TEXT_CAP )); then err_msg=$(_err_cap_text "$err_msg"); fi
+  if (( ${#err_action} > ERR_TEXT_CAP )); then err_action=$(_err_cap_text "$err_action"); fi
+  # Windows의 jq는 줄 끝을 CRLF로 쓴다. 위에서 자른 여러 줄 텍스트는 줄마다 CR을 달고 온다.
+  # 원래 메시지에 있던 CR도 함께 지운다. 프로세스를 띄우지 않는 치환이다.
+  err_msg=${err_msg//$'\r'/}
+  err_action=${err_action//$'\r'/}
 
   # 에스컬레이션 레벨별 예산
   # L0=3, L1=3, L2=1, L3=3, L4=1
@@ -91,10 +114,19 @@ cmd_record_error() {
 
   # 동일 에러 판별 (type + file + 메시지 핵심 일치)
   # 메시지 정규화: 숫자/라인번호 제거하여 핵심만 비교
+  # 자르기는 글자 단위로 한다. 예전 head -c 100은 바이트를 세어 한글 글자를 중간에서 갈랐다.
+  # 깨진 바이트는 jq가 저장할 때 U+FFFD로 바뀌어, 다음 기록의 값과 늘 달랐다.
+  # 그래서 한글 34자가 넘는 오류는 같은 오류가 반복돼도 카운터가 1에 머물러 에스컬레이션이 걸리지 않았다.
+  # ASCII 메시지는 예전과 같은 값이 나온다.
   local msg_normalized
-  msg_normalized=$(echo "$err_msg" | sed 's/[0-9]//g' | sed 's/  */ /g' | head -c 100)
+  msg_normalized=$(printf '%s' "$err_msg" | jq -Rrs 'gsub("[0-9]"; "") | gsub(" +"; " ") | .[0:100]')
   local prev_msg_normalized
   prev_msg_normalized=$(jq -r '.errorHistory.currentError.msgNormalized // ""' "$PROGRESS_FILE" 2>/dev/null)
+  # 여러 줄 메시지는 jq 출력에서 줄마다 CR이 붙는다. 저장한 값을 다시 읽을 때 CR이 한 번 더 붙는다.
+  # 두 값의 CR 수가 달라 같은 오류가 늘 다르게 보였다. 비교 전에 양쪽 CR을 지운다.
+  # 예전 버전이 CR을 넣어 저장한 값도 이렇게 맞춰진다.
+  msg_normalized=${msg_normalized//$'\r'/}
+  prev_msg_normalized=${prev_msg_normalized//$'\r'/}
   if [[ "$current_err_type" == "$err_type" ]] && [[ "$current_err_file" == "$err_file" ]] && [[ "$msg_normalized" == "$prev_msg_normalized" ]]; then
     current_count=$((current_count + 1))
   else
@@ -147,6 +179,7 @@ cmd_record_error() {
     '{ts: $ts, level: $level, attempt: $attempt, error: $error, action: $action, result: $result}')
 
   # errorHistory 업데이트 (확장된 구조)
+  # attempts는 escalationLog처럼 최근 200건만 둔다. 끝없이 쌓이면 훅마다 읽는 진행 파일이 커진다.
   jq_inplace "$PROGRESS_FILE" \
     --arg type "$err_type" \
     --arg file "$err_file" \
@@ -165,7 +198,7 @@ cmd_record_error() {
       "count": $count,
       "escalationLevel": $escalation
     }
-    | .errorHistory.attempts += [$msg]
+    | .errorHistory.attempts = (((.errorHistory.attempts // []) + [$msg])[-200:])
     | .errorHistory.escalationLevel = $escalation
     | .errorHistory.escalationBudget = $budget
     | if $level != "" then

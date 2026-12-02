@@ -280,6 +280,29 @@ git add -A && git commit -m "[auto] E2E 프레임워크 + 인프라 설정"
 
 **Iteration 관점**: 이 스텝은 독립 iteration으로 분리 가능 (프레임워크 설치 + 시나리오 도출).
 
+### Step 2-2.4: 기능 문서 작성과 동결 (`planningMode=feature`일 때만)
+
+기능 단위 기획에서는 기능 문서가 아직 없다. Step 2-4 루프에서 기능 하나를 시작할 때마다 이 순서를 따른다.
+`jq -r '.planningMode // "docs"' {PROGRESS_FILE}` 값이 `docs`이면 이 절을 건너뛴다.
+
+1. `docs/features/<기능>.md`를 쓴다. 250줄 안에서 아래만 쓴다.
+   - 모듈과 파일 배치, 내부 흐름, 경계 조건과 에러를 SPEC 에러 코드에 대응시킨 표, 이 기능에서 쓸 테스트 목록
+   - API 필드, 데이터 모델, 에러 코드 같은 외부 계약은 SPEC.md에 있다. 다시 쓰지 않고 US-ID로 가리킨다.
+2. SPEC에 없는 API 필드, 에러 코드, 테이블을 기능 문서에서 새로 만들지 않는다. 필요하면 Step 2-1.9 스펙 공백 절차를 따른다.
+   이 문서는 따로 리뷰 라운드를 돌지 않는다. 구현 뒤 문서당 코드 리뷰(Step 2-4의 4)가 문서와 코드를 함께 본다.
+3. 기능 문서만 커밋한 뒤 동결한다.
+   ```bash
+   git add docs/features/<기능>.md && git commit -m "docs: <기능> 기능 문서 [US-X-###]"
+   bash ${CLAUDE_PLUGIN_ROOT}/scripts/shared-gate.sh feature-spec-freeze --file docs/features/<기능>.md
+   ```
+   - 다른 파일에 커밋 안 된 변경이 있으면 동결이 거부된다. 기능 문서는 구현 전에 쓰고 동결한다.
+   - 250줄을 넘으면 거부된다. 기능을 나누거나 SPEC에 있는 내용을 지운다.
+4. 동결 뒤에는 protect-files-guard가 그 문서 편집을 막는다. 고쳐야 하면 Step 2-1.10의 동결 해제 절차를 따른다.
+   재동결(`acceptance-freeze --approved-by-user`)이 기능 문서 해시도 다시 계산한다.
+5. `acceptance-gate`는 완료된 기능마다 동결 기록이 있는지 보고, 동결 뒤 문서가 바뀌었으면 FAIL한다.
+
+통합 테스트 시점은 shared-rules.md의 "테스트 범위"를 따른다. 원격 DB 통합 테스트는 기능을 닫을 때 한 번 돌리고, E2E는 모든 기능이 끝난 뒤 Step 2-6.7에서 돌린다.
+
 ### Step 2-2.5: Acceptance Criteria 매핑 (문서별 — AI 호출 없음)
 
 각 문서 구현 시작 전, Phase 3 리뷰 기준을 **이미 존재하는 계약에서 매핑**한다. v4.2.0부터 SPEC AC가 동결 인수 테스트(`tests/acceptance/`)로 존재하므로, 별도 AI 호출로 기준을 새로 도출하는 것은 중복이다 — codex를 호출하지 않는다:

@@ -7,12 +7,7 @@ cmd_status() {
   require_progress
 
   # schemaVersion 마이그레이션 트리거
-  migrate_schema_v2 "$PROGRESS_FILE"
-  migrate_schema_v3 "$PROGRESS_FILE"
-  migrate_schema_v4 "$PROGRESS_FILE"
-  migrate_schema_v5 "$PROGRESS_FILE"
-  migrate_schema_v6 "$PROGRESS_FILE"
-  migrate_schema_v7 "$PROGRESS_FILE"
+  migrate_schema_all "$PROGRESS_FILE"
 
   echo "=== Progress Status ($PROGRESS_FILE) ==="
 
@@ -138,12 +133,7 @@ cmd_update_step() {
   require_progress
 
   # schemaVersion 마이그레이션 트리거
-  migrate_schema_v2 "$PROGRESS_FILE"
-  migrate_schema_v3 "$PROGRESS_FILE"
-  migrate_schema_v4 "$PROGRESS_FILE"
-  migrate_schema_v5 "$PROGRESS_FILE"
-  migrate_schema_v6 "$PROGRESS_FILE"
-  migrate_schema_v7 "$PROGRESS_FILE"
+  migrate_schema_all "$PROGRESS_FILE"
 
   # 유효한 상태 값 확인
   local valid_statuses="pending in_progress completed"
@@ -241,78 +231,64 @@ cmd_recover() {
   require_jq
   require_progress
 
-  migrate_schema_v2 "$PROGRESS_FILE"
-  migrate_schema_v3 "$PROGRESS_FILE"
-  migrate_schema_v4 "$PROGRESS_FILE"
-  migrate_schema_v5 "$PROGRESS_FILE"
-  migrate_schema_v6 "$PROGRESS_FILE"
-  migrate_schema_v7 "$PROGRESS_FILE"
+  migrate_schema_all "$PROGRESS_FILE"
 
-  echo "=== Recovery Info ==="
-  echo "Progress: $PROGRESS_FILE"
-
-  # 전체 상태
-  local status
-  status=$(jq -r '.status // "unknown"' "$PROGRESS_FILE")
-  echo "Status: $status"
-
-  if [[ "$status" == "completed" ]]; then
-    echo "All phases completed. No recovery needed."
-    return 0
-  fi
-
-  # 현재 Phase
-  local current_phase
-  current_phase=$(jq -r '.currentPhase // .handoff.currentPhase // "unknown"' "$PROGRESS_FILE")
-  echo "Current Phase: $current_phase"
-
-  # steps 요약
-  echo ""
-  echo "=== Phase Status ==="
-  jq -r '.steps[] | "  \(.name): \(.status)"' "$PROGRESS_FILE" 2>/dev/null || true
-
-  # handoff 정보 (핵심)
-  local has_handoff
-  has_handoff=$(jq 'has("handoff") and (.handoff | length > 0)' "$PROGRESS_FILE" 2>/dev/null || echo "false")
-
-  if [[ "$has_handoff" == "true" ]]; then
-    echo ""
-    echo "=== Handoff (Resume Here) ==="
-    local last_iter completed next_steps warnings approach
-    last_iter=$(jq -r '.handoff.lastIteration // "?"' "$PROGRESS_FILE")
-    completed=$(jq -r '.handoff.completedInThisIteration // "N/A"' "$PROGRESS_FILE")
-    next_steps=$(jq -r '.handoff.nextSteps // "N/A"' "$PROGRESS_FILE")
-    warnings=$(jq -r '.handoff.warnings // ""' "$PROGRESS_FILE")
-    approach=$(jq -r '.handoff.currentApproach // ""' "$PROGRESS_FILE")
-
-    echo "  Last Iteration: $last_iter"
-    echo "  Completed: $completed"
-    echo "  Next Steps: $next_steps"
-    [[ -n "$warnings" && "$warnings" != "null" ]] && echo "  ⚠ Warnings: $warnings"
-    [[ -n "$approach" && "$approach" != "null" ]] && echo "  Approach: $approach"
-
-    # key decisions
-    local decisions
-    decisions=$(jq -r '.handoff.keyDecisions // [] | join(", ")' "$PROGRESS_FILE" 2>/dev/null)
-    [[ -n "$decisions" ]] && echo "  Key Decisions: $decisions"
-  else
-    echo ""
-    echo "No handoff data found. Start from current phase: $current_phase"
-  fi
-
-  # DoD 미완료 항목
-  local unchecked
-  unchecked=$(jq -r '[.dod // {} | to_entries[] | select(.value.checked != true) | .key] | join(", ")' "$PROGRESS_FILE" 2>/dev/null)
-  if [[ -n "$unchecked" ]]; then
-    echo ""
-    echo "=== Unchecked DoD ==="
-    echo "  $unchecked"
-  fi
-
-  echo ""
-  echo "=== Action ==="
-  echo "Resume from: $current_phase"
-  echo "Follow handoff.nextSteps above."
+  # 요약 전체를 jq 한 번으로 만든다 (필드마다 jq를 띄우면 큰 파일에서 1초가 넘게 걸렸다).
+  # 이 출력은 session-start가 컴팩션마다 컨텍스트에 주입한다. Claude Code는 훅 컨텍스트가
+  # 10,000자를 넘으면 파일로 빼고 앞 2,000자만 보여 주므로, 긴 자유 텍스트는 글자 단위로 자른다.
+  # jq의 length와 슬라이스는 코드포인트 단위라 한글이 중간에 깨지지 않는다.
+  # 결정은 최근 5건만 보인다. 저장된 keyDecisions는 그대로 두고, 전체는 record-decision --list로 본다.
+  jq -r --arg pf "$PROGRESS_FILE" --arg sg "$SCRIPT_DIR/shared-gate.sh" '
+    def cap($n): if length > $n then .[0:$n] + " …(\(length - $n)자 생략)" else . end;
+    def txt: if . == null then "" elif type == "array" then map(tostring) | join("; ") else tostring end;
+    . as $p
+    | ($p.status // "unknown" | tostring) as $st
+    | ($p.currentPhase // (if ($p.handoff | type) == "object" then $p.handoff.currentPhase else null end) // "unknown" | tostring) as $cp
+    | "=== Recovery Info ===",
+      "Progress: \($pf)",
+      "Status: \($st)",
+      ( if $st == "completed" then "All phases completed. No recovery needed."
+        else
+          "Current Phase: \($cp)",
+          "",
+          "=== Phase Status ===",
+          ( $p.steps | if type == "array" then .[] | "  \(.name): \(.status)" else empty end ),
+          ( if ($p.handoff | type) == "object" and ($p.handoff | length) > 0 then
+              $p.handoff as $h
+              | "",
+                "=== Handoff (Resume Here) ===",
+                "  Last Iteration: \($h.lastIteration // "?")",
+                "  Completed: \($h.completedInThisIteration | txt | if . == "" then "N/A" else cap(600) end)",
+                "  Next Steps: \($h.nextSteps | txt | if . == "" then "N/A" else cap(1200) end)",
+                ( $h.warnings | txt | if . == "" or . == "null" then empty else "  ⚠ Warnings: \(cap(600))" end ),
+                ( $h.currentApproach | txt | if . == "" or . == "null" then empty else "  Approach: \(cap(400))" end ),
+                ( $h.keyDecisions
+                  | if type == "array" and length > 0 then
+                      length as $n
+                      | "  Key Decisions (최근 \([$n, 5] | min)건 / 전체 \($n)건):",
+                        ( .[-5:][] | "    - \(txt | cap(160))" ),
+                        ( if $n > 5 then "    이전 결정: bash \"\($sg)\" record-decision --list --last 20" else empty end )
+                    else empty end )
+            else
+              "",
+              "No handoff data found. Start from current phase: \($cp)"
+            end ),
+          ( [ $p.dod | if type == "object" then to_entries[] | select(.value.checked != true) | .key else empty end ]
+            | if length > 0 then "", "=== Unchecked DoD ===", "  \(join(", ") | cap(300))" else empty end ),
+          "",
+          "=== Action ===",
+          "Resume from: \($cp)",
+          ( if $p.planningMode == "feature" and $cp == "phase_2" then
+              [ $p.phases.phase_2.documents // [] | .[]
+                | select((.status == "pending" or .status == "in_progress") and ((.name // "") | test("features/"))) ][0]
+              | if . == null then empty
+                else (.name | if startswith("docs/") then . else "docs/" + . end) as $f
+                  | "Next feature: \($f). 기능 문서가 동결 전이면 먼저 쓰고 bash \"\($sg)\" feature-spec-freeze --file \($f) 로 동결한 뒤 구현한다."
+                end
+            else empty end ),
+          "Follow Next Steps above."
+        end )
+  ' "$PROGRESS_FILE"
 }
 
 # ─── handoff-update: Handoff 필드 일괄 갱신 ───
@@ -359,6 +335,25 @@ cmd_handoff_update() {
     [[ -n "$iteration" ]] && echo "handoff-update: --iteration 생략 → ralph-loop frontmatter의 iteration=$iteration 사용"
   fi
 
+  # --completed를 생략하면 직전 handoff 이후의 git 커밋 제목으로 채운다.
+  # 모델이 한 일을 다시 요약해 쓰지 않게 한다. 기준 커밋은 handoff.lastHead에 남긴다.
+  local git_head="" auto_completed=""
+  git_head=$(git rev-parse --verify -q HEAD 2>/dev/null || true)
+  if [[ -z "$completed" ]] && [[ -n "$git_head" ]]; then
+    local last_head
+    last_head=$(jq -r '.handoff.lastHead // ""' "$PROGRESS_FILE" 2>/dev/null || true)
+    last_head=${last_head//$'\r'/}
+    if [[ "$last_head" == "$git_head" ]]; then
+      auto_completed="(직전 handoff 이후 커밋 없음)"
+    elif [[ -n "$last_head" ]] && git merge-base --is-ancestor "$last_head" "$git_head" 2>/dev/null; then
+      local n_commits
+      n_commits=$(git rev-list --count "$last_head..$git_head" 2>/dev/null || echo 0)
+      auto_completed=$(git log --reverse -n 5 --format=%s "$last_head..$git_head" 2>/dev/null \
+        | awk 'NF { printf "%s%s", (n++ ? "; " : ""), $0 }')
+      [[ "$n_commits" =~ ^[0-9]+$ ]] && [[ "$n_commits" -gt 5 ]] && auto_completed="${auto_completed} (외 $((n_commits - 5))건)"
+    fi
+  fi
+
   # 모든 필드를 단일 jq 호출로 배치 업데이트 (원자성 보장)
   local decisions_json="null"
   if [[ ${#decisions[@]} -gt 0 ]]; then
@@ -372,11 +367,17 @@ cmd_handoff_update() {
     --arg warnings "$warnings" \
     --arg approach "$approach" \
     --arg iteration "$iteration" \
+    --arg git_head "$git_head" \
+    --arg auto_completed "$auto_completed" \
     --argjson decisions "$decisions_json" '
     .handoff //= {}
     | if $next_steps != "" then .handoff.nextSteps = $next_steps else . end
     | if $phase != "" then .handoff.currentPhase = $phase else . end
-    | if $completed != "" then .handoff.completedInThisIteration = $completed else . end
+    | if $completed != "" then .handoff.completedInThisIteration = $completed
+      elif $auto_completed != "" then
+        .handoff.completedInThisIteration = ($auto_completed | if length > 300 then .[0:300] + "…" else . end)
+      else . end
+    | if $git_head != "" then .handoff.lastHead = $git_head else . end
     | if $warnings != "" then .handoff.warnings = $warnings else . end
     | if $approach != "" then .handoff.currentApproach = $approach else . end
     | if $iteration != "" then .handoff.lastIteration = ($iteration | tonumber) else . end
@@ -384,7 +385,13 @@ cmd_handoff_update() {
   '
 
   echo "OK: handoff updated"
-  jq '.handoff' "$PROGRESS_FILE"
+  # 갱신된 handoff 전체를 되돌려 주지 않는다. keyDecisions가 쌓이면 100KB를 넘고,
+  # 반복마다 그만큼이 모델 컨텍스트로 들어간다. 확인에 필요한 값만 짧게 보인다.
+  jq -r '(.handoff // {}) as $h
+    | "  lastIteration: \($h.lastIteration // "?")",
+      "  nextSteps: \($h.nextSteps // "" | if type == "array" then map(tostring) | join("; ") else tostring end
+                     | if length > 200 then .[0:200] + "…" else . end)",
+      "  keyDecisions: \($h.keyDecisions // [] | length)건"' "$PROGRESS_FILE"
 }
 
 # ─── skip-phases: --start-phase N 지원 (Phase 0 ~ N-1 스킵) ───
@@ -446,6 +453,12 @@ cmd_skip_phases() {
     # consistencyChecks
     | (if $sp >= 2 then .consistencyChecks.doc_vs_doc = {"checked":true,"evidence":$ev}
        else . end)
+    # Phase 2부터 시작하면 기획 문서가 이미 기존 방식으로 있다. 기능 단위 기획을 끈다.
+    # 진행 중인 feature 실행을 재개할 때는 Phase 2 목록에 아직 쓰지 않은 기능 문서가 있다.
+    # 그때 모드를 끄면 기능 문서를 쓰는 단계를 건너뛰므로 feature를 유지한다.
+    | (if $sp >= 2
+          and ([.phases.phase_2.documents[]? | (.name // "") | select(test("^(docs/)?features/"))] | length) == 0
+       then .planningMode = "docs" else . end)
   '
 
   for ((i = 0; i < start_phase; i++)); do
@@ -657,7 +670,7 @@ cmd_code_review_findings() {
     if (( _rr_fix >= REVIEW_ROUND_CAP )); then
       echo "[code-review-findings] REVIEW_ROUND_CAP reached: 수정 라운드 ${_rr_fix}회(상한 ${REVIEW_ROUND_CAP})인데 open CRITICAL/HIGH가 남아 있다."
       echo "  상한을 이유로 C/H를 deferred 처리하는 것은 금지다. 다음을 실행해 리뷰 승격으로 넘겨라:"
-      echo "    bash \${CLAUDE_PLUGIN_ROOT}/scripts/shared-gate.sh record-error --file <대상> --type REVIEW_ROUND_CAP --level L2 --msg \"수정 라운드 ${_rr_fix}회 후 open C/H ${critical_open}/${high_open} 잔존\""
+      echo "    bash \"$SCRIPT_DIR/shared-gate.sh\" record-error --file <대상> --type REVIEW_ROUND_CAP --level L2 --msg \"수정 라운드 ${_rr_fix}회 후 open C/H ${critical_open}/${high_open} 잔존\""
       echo "  (승격 라운드는 상한 예외 — review-escalation-check가 증거를 요구한다.)"
       note="${note:+$note; }REVIEW_ROUND_CAP reached (withFixes=${_rr_fix})"
     fi

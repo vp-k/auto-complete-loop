@@ -7,6 +7,13 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 PLUGIN_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 SHARED_GATE="${PLUGIN_ROOT}/scripts/shared-gate.sh"
 
+# 주입 컨텍스트 상한 (코드포인트 기준).
+# Claude Code는 훅의 additionalContext가 10,000자를 넘으면 본문을 파일로 빼고 앞 2,000자만 보여 준다.
+# 그러면 뒤에 붙는 보고 규칙이 통째로 빠지므로, 여유를 두고 이 값 안으로 맞춘다.
+SESSION_CTX_CAP=9500
+# 과거 교훈 블록 상한. 최근 교훈을 남기고 앞을 자른다.
+LESSONS_CAP=2500
+
 # shared-gate.sh 존재 확인
 if [[ ! -f "$SHARED_GATE" ]]; then
   exit 0
@@ -48,6 +55,16 @@ if [[ -f "$LEARNINGS_FILE" ]] && grep -q '^## LESSON |' "$LEARNINGS_FILE" 2>/dev
       for (i = start; i <= n; i++) { print buf[i]; if (i < n) print "" }
     }
   ' "$LEARNINGS_FILE" 2>/dev/null || true)
+  # 교훈 하나는 칸마다 500자까지라 5개면 7,000자를 넘을 수 있다. 최근 쪽을 남기고 앞을 자른다.
+  # ${#}는 로캘에 따라 바이트를 센다. 바이트 수가 상한 이하면 글자 수도 이하이므로 그때는 jq를 띄우지 않는다.
+  if (( ${#LESSONS_BLOCK} > LESSONS_CAP )) && command -v jq &>/dev/null; then
+    LESSONS_BLOCK=$(printf '%s' "$LESSONS_BLOCK" | jq -Rrs --argjson cap "$LESSONS_CAP" \
+      'if length > $cap then "…(앞 \(length - $cap)자 생략)\n" + .[-$cap:] else . end' 2>/dev/null \
+      || printf '%s' "$LESSONS_BLOCK")
+    # Windows의 jq는 줄 끝을 CRLF로 쓴다. 주입 직전의 jq -Rs가 입력의 CRLF를 LF로 읽어 지금은 CR이 남지 않는다.
+    # 그 읽기 동작에 기대지 않으려고 여기서도 지운다. 프로세스를 띄우지 않는 치환이다.
+    LESSONS_BLOCK=${LESSONS_BLOCK//$'\r'/}
+  fi
   if [[ -n "$LESSONS_BLOCK" ]]; then
     LESSONS_SECTION=$(printf '## 과거 실수 — 다음 실행 조건 (acl-learnings)\n이전 세션에서 기록된 교훈. 같은 실수를 반복하지 마라:\n%s\n전체는 .claude/acl-learnings.local.md 참조.' "$LESSONS_BLOCK")
   fi
@@ -65,21 +82,26 @@ fi
 
 # SessionStart 컨텍스트 단일 출력 함수 — 본문에 보고 규칙을 항상 덧붙인다.
 # jq가 없으면 JSON을 안전하게 만들 수 없으므로 출력하지 않는다 (훅은 exit 0 유지).
+#
+# 본문은 인자가 아니라 표준 입력으로 넘긴다. 예전에는 --arg로 넘겼는데, 결정이 쌓여 본문이
+# 인자 길이 한도(Windows 약 32KB)를 넘자 jq가 실행되지 못해 훅이 JSON을 하나도 내지 못했다.
+# 그러면 복구 정보와 보고 규칙이 컴팩션 뒤에 통째로 빠진다.
+# 합계는 SESSION_CTX_CAP 안으로 맞춘다. 보고 규칙은 늘 온전히 남기고 본문 뒤쪽부터 자른다.
+# 본문 순서가 복구 요약, 행동 지시, 교훈이므로 잘려도 교훈부터 빠진다.
+# 보고 규칙은 플러그인 파일이라 크기가 정해져 있어 --arg로 넘겨도 된다.
 emit_session_context() {
-  local _body="${1:-}" _ctx=""
-  if [[ -n "$_body" ]] && [[ -n "$REPORT_RULES_SECTION" ]]; then
-    _ctx=$(printf '%s\n\n%s' "$_body" "$REPORT_RULES_SECTION")
-  else
-    _ctx="${_body}${REPORT_RULES_SECTION}"
-  fi
-  [[ -n "$_ctx" ]] || return 0
+  local _body="${1:-}"
+  [[ -n "$_body" || -n "$REPORT_RULES_SECTION" ]] || return 0
   command -v jq &>/dev/null || return 0
-  jq -n --arg ctx "$_ctx" '{
-    "hookSpecificOutput": {
-      "hookEventName": "SessionStart",
-      "additionalContext": $ctx
-    }
-  }'
+  printf '%s' "$_body" | jq -Rs --arg rules "$REPORT_RULES_SECTION" --argjson cap "$SESSION_CTX_CAP" '
+    . as $body
+    | ([$cap - ($rules | length) - 2, 0] | max) as $room
+    | (if ($body | length) > $room
+       then ([$room - 60, 0] | max) as $keep
+            | $body[0:$keep] + "\n…(컨텍스트 상한으로 뒤 \(($body | length) - $keep)자 생략)"
+       else $body end) as $b
+    | ([$b, $rules] | map(select(. != "")) | join("\n\n")) as $ctx
+    | { "hookSpecificOutput": { "hookEventName": "SessionStart", "additionalContext": $ctx } }'
 }
 
 # ─── 교차 실행 반복 감지 (acl-events.jsonl 소비) ───
@@ -149,11 +171,12 @@ if command -v jq &>/dev/null && [[ -f "$ACL_DECISIONS_FILE" ]]; then
     ([inputs] | map(select($run == "" or (.runId // "") == $run))) as $d
     | if ($d | length) == 0 then empty
       else ($d[-1]) as $last
-        | "최근 결정 \($d | length)건, 마지막: \($last.id) \($last.what) — \($last.why)"
+        | def cap($n): tostring | if length > $n then .[0:$n] + "…" else . end;
+          "최근 결정 \($d | length)건, 마지막: \($last.id) \($last.what | cap(200)) — \($last.why | cap(200))"
       end
   ' "$ACL_DECISIONS_FILE" 2>/dev/null || true)
   if [[ -n "$DECISIONS_LINE" ]]; then
-    DECISIONS_SECTION=$(printf '## 결정 기록 (acl-decisions)\n- %s\n- 전체 조회: bash ${CLAUDE_PLUGIN_ROOT}/scripts/shared-gate.sh record-decision --list' "$DECISIONS_LINE")
+    DECISIONS_SECTION=$(printf '## 결정 기록 (acl-decisions)\n- %s\n- 최근 조회: bash "%s" record-decision --list --last 20' "$DECISIONS_LINE" "$SHARED_GATE")
   fi
 fi
 
@@ -263,7 +286,7 @@ fi
 RECOVER_STDERR=$(mktemp 2>/dev/null || echo "/tmp/acl-recover-$$")
 RECOVER_OUTPUT=$(bash "$SHARED_GATE" recover --progress-file "$PROGRESS_FILE" 2>"$RECOVER_STDERR" || true)
 if [[ -s "$RECOVER_STDERR" ]]; then
-  RECOVER_OUTPUT="${RECOVER_OUTPUT}\n[recover warning] $(head -3 "$RECOVER_STDERR")"
+  RECOVER_OUTPUT="${RECOVER_OUTPUT}"$'\n'"[recover warning] $(head -3 "$RECOVER_STDERR" | cut -c1-300)"
 fi
 rm -f "$RECOVER_STDERR"
 
@@ -286,9 +309,12 @@ if [[ "$HAS_RALPH" == "true" ]]; then
     "$(sed -n 's/^completion_promise: *"\(.*\)"/\1/p' ".claude/ralph-loop.local.md" 2>/dev/null || echo "?")")
 fi
 
-ACTION_LINE=$(printf '\n\n[Action] Read %s → handoff.nextSteps 확인 → 이어서 진행' "$PROGRESS_FILE")
+# 진행 파일 전체를 Read하라고 지시하지 않는다. 결정이 쌓인 진행 파일은 100KB를 넘어서
+# 컴팩션마다 통째로 다시 읽으면 컨텍스트를 곧바로 다시 채운다. 위 요약이 재개에 필요한 값을 담는다.
+ACTION_LINE=$(printf '\n\n[Action] 위 Next Steps부터 이어서 진행한다. 진행 파일 %s 전체를 Read하지 않는다.\n- 더 필요한 값은 키를 지정해 읽는다: jq %s %s\n- 이전 결정: bash "%s" record-decision --list --last 20' \
+  "$PROGRESS_FILE" "'.handoff.warnings'" "$PROGRESS_FILE" "$SHARED_GATE")
 
-FULL_CONTEXT=$(printf '[Auto-Recovery] 진행 중인 작업이 감지되었습니다. progress 파일을 먼저 읽고 handoff.nextSteps를 따르세요.\n\n%s%s%s' \
+FULL_CONTEXT=$(printf '[Auto-Recovery] 진행 중인 작업이 감지되었습니다. 아래 요약의 Next Steps를 따르세요.\n\n%s%s%s' \
   "$RECOVER_OUTPUT" "$RALPH_RAW" "$ACTION_LINE")
 
 # 최근 LESSON을 복구 컨텍스트에 병합 (기존 JSON 출력 구조는 그대로 — 문자열에만 병합)

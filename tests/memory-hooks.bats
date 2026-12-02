@@ -37,7 +37,8 @@ _seed_decisions() {
   [[ "$output" == *"D-0006"* ]]
   [[ "$output" == *"D-0002"* ]]
   [[ "$output" != *"D-0001 "* ]]
-  [[ "$output" == *"acl-decisions.jsonl을 먼저 읽어"* ]]
+  # 컴팩션 뒤 복구는 결정 로그 전체가 아니라 최근 목록 명령으로 안내한다 (v4.31.0)
+  [[ "$output" == *"record-decision --list --last 20"* ]]
 }
 
 @test "pre-compact: 결정 로그가 없으면 섹션을 출력하지 않고 정상 종료" {

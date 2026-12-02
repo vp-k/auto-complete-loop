@@ -76,13 +76,39 @@ No Ralph/progress/promise code — managed by the orchestrator.
 
 ### Step 1-1: 문서 목록 등록
 
-progress 파일의 `phases.phase_1.documents`에 문서 목록 등록:
+먼저 기획 방식을 읽는다. 값이 없으면 기존 방식(`docs`)이다.
+```bash
+planning_mode=$(jq -r '.planningMode // "docs"' {PROGRESS_FILE} | tr -d '\r')
+```
+
+**`docs` (기존 방식, plan-docs-full과 기존 실행)**: progress 파일의 `phases.phase_1.documents`에 문서 목록 등록:
 ```json
 [
   {"name": "auth.md", "status": "pending"},
   {"name": "user-profile.md", "status": "pending"}
 ]
 ```
+
+**`feature` (기능 단위 기획, v4.31.0 full-auto 새 실행의 기본값)**: Phase 1은 모든 기능이 함께 쓰는 문서만 쓴다.
+기능 문서는 Phase 2에서 그 기능을 구현하기 직전에 쓴다. 한 기능의 설계와 구현과 검증을 끝낸 뒤 다음 기능으로 간다.
+
+1. `phases.phase_1.documents`에는 공유 문서만 등록한다.
+   - `SPEC.md`. 외부 계약만 쓴다. US와 AC, API 경로와 요청·응답 필드, 데이터 모델, 에러 코드다.
+   - 모듈 배치, 내부 흐름, 함수 설계는 SPEC에 쓰지 않는다. 그 내용은 기능 문서 몫이다.
+   - Step 1-0이 복사한 표준 문서와 `DESIGN.md`. 상한은 아래 "표준 템플릿 문서 상한"과 같다.
+2. 기능 문서는 `phases.phase_2.documents`에 `implementationOrder` 순서로 pending 등록한다.
+   ```json
+   [
+     {"name": "features/auth.md", "status": "pending"},
+     {"name": "features/dashboard.md", "status": "pending"}
+   ]
+   ```
+   이름은 `docs/` 기준 상대 경로다. 파일은 `docs/features/<기능>.md`가 된다.
+3. Phase 1에서 고정하는 것은 기능 목록과 순서, SPEC, 동결 인수 테스트뿐이다.
+4. 이 모드의 Step 1-2 검토는 진행을 막는 결함만 본다. 검토 요청에 아래 문장을 더한다.
+   "Critical과 High만 보고하세요. Medium과 Low는 코드 리뷰가 잡습니다."
+5. 라운드 상한은 2다. 1라운드 지적 중 Critical과 High만 고친다. 고친 뒤 남은 Critical이나 High가 있을 때만 재검토 1회를 돈다.
+6. 상한 뒤에도 남은 Critical이나 High는 Step 1-6.5 사용자 질의에 함께 넣는다. 그 때문에 루프를 더 돌지 않는다.
 
 ### Step 1-2: 자동 토론 루프
 
@@ -246,7 +272,7 @@ progress 파일의 `phases.phase_1.documents`에 문서 목록 등록:
 
 **표준 템플릿 문서 상한 (1라운드)**: 템플릿에서 복사된 표준 문서(logging-standard.md, error-policy.md, security-authn-authz.md — Medium 이상에서만 존재, DESIGN.md — hasFrontend=true에서 존재)는 이미 검증된 구조에서 출발하므로 토론 상한 1라운드. 검토 범위는 "프로젝트 값이 실제로 채워졌는가(placeholder 잔존 여부), overview.md/SPEC.md와 모순이 없는가"로 한정한다. Critical/High가 나오면 수정 후 확인 재검토 1회만 추가 허용. 일반 기획 문서 수준의 반복 토론 금지.
 
-**라운드 상한 + 에스컬레이션**: 상한은 `{REVIEW_MODE}`에 따른다 — `codex`/`dual`/`teams`는 5라운드, `solo`는 3라운드(서브에이전트 호출 비용 대비 수확 체감). 상한 도달 후에도 Critical 피드백이 잔존하는 경우:
+**라운드 상한 + 에스컬레이션**: 상한은 `{REVIEW_MODE}`에 따른다 — `codex`/`dual`/`teams`는 5라운드, `solo`는 3라운드(서브에이전트 호출 비용 대비 수확 체감). `planningMode=feature`이면 모드와 무관하게 2라운드다 (Step 1-1). 상한 도달 후에도 Critical 피드백이 잔존하는 경우:
 - AskUserQuestion으로 사용자에게 잔여 Critical 이슈 목록 제시
 - 사용자가 결정 (수용/거부/수정) 후 진행
 - 상한을 이유로 Critical을 미해결로 넘기지 않는다

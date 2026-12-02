@@ -47,7 +47,8 @@ run_hook() {
   run run_hook "{\"tool_input\":{\"file_path\":\"$PWD/big.log\",\"limit\":50}}"
   [ "$status" -eq 0 ]
   [ -z "$output" ]
-  ! grep -q 'context.read.large' .claude/acl-events.jsonl 2>/dev/null
+  run grep -q 'context.read.large' .claude/acl-events.jsonl 2>/dev/null
+  [ "$status" -ne 0 ]
 }
 
 @test "file under threshold → silent pass" {

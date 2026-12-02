@@ -312,9 +312,9 @@ Phase 0에서 결정한 `dataStrategy`에 따라 데이터 인프라를 구성�
 서버+DB를 로컬에서 기동할 수 있는지 순서대로 확인합니다:
 
 1. **DB 접속 확인**:
-   - `docker-compose.yml` 존재 → `docker compose up -d` (테스트 DB 서비스 기동)
-   - Docker 없으면 → `.env`/`.env.local`에서 DB 연결 문자열 확인
-   - DB 연결 불가 → `warnings`에 기록 + `mock-server`로 **폴백** (무리하게 DB 설정 시도 금지)
+   - `.env.test.local`에 원격 테스트 DB 접속 정보가 있으면 그 DB를 쓴다. 이름 규칙과 정리는 `shared-rules.md`의 "DB 통합 테스트" 절을 따른다.
+   - 로컬 Docker로 DB를 띄우지 않는다. `docker-compose.yml`에 DB 서비스가 있어도 같다.
+   - 접속 정보가 없거나 연결이 안 되면 `warnings`에 기록하고 `mock-server`로 **폴백**한다. 무리하게 DB를 설정하지 않는다.
 2. **마이그레이션 실행**: Prisma → `npx prisma migrate deploy`, TypeORM → `npx typeorm migration:run` 등
 3. **환경변수 확인**: `.env.example`이 있으면 `.env.test` 또는 `.env.local` 존재 확인. 없으면 `.env.example`을 복사하여 `.env.test` 생성 (비밀값은 placeholder)
 4. **서버 기동 테스트**: `npm run dev` 또는 해당 start 명령이 에러 없이 뜨는지 확인
